@@ -57,6 +57,10 @@ The client only writes `cmd/` and `ctl/`, the runner only the rest, so concurren
   (`*.lyp *.lyt *.lydrc *.lylvs *.drc *.lvs *.rul *.rules *.tech *.tf`), extraction decks, `*.db *.odb *.def`).
   Many foundry licences forbid redistribution, and a commit to a public repo is redistribution. Layouts and
   databases belong in the job artifact instead. Set `IR_FILES_DENY=none` only for open PDK work where you want them.
+- **Private-source copies:** with `private_repo`, every kit file is hashed at clone time (`IR_PRIVATE_HASHES`); an
+  exported file whose sha256 equals any kit file is never committed, whatever its name or extension (e.g. a Verilog
+  cell model copied as `cells.v`): `"skipped": "denied (identical to a private-source file)"`. Edited or partial
+  copies are not caught — and nothing stops a command from printing kit text into `out/<name>.txt`.
 
 Rejected files: `{"name", "file", "exit": null, "error", "finished"}`.
 A timed-out or cancelled command has `"timed_out"`/`"cancelled": true` and the kill signal's exit code: `-15` on the
