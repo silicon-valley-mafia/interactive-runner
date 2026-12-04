@@ -141,6 +141,8 @@ def suite_host(c):
     check("setup=yes" in t, "caller setup exported env")
     r, t = c.run("011-hook.sh", "echo hooked\n")
     check("[example exec hook] 011-hook" in t, "profile exec hook wraps commands")
+    r, t = c.run("012-nocred.sh", "git config --get-regexp 'http.*extraheader' && echo HAS-CRED || echo no-cred\n")
+    check("no-cred" in t and "HAS-CRED" not in t, "checkout stores no job token")
 
 
 def suite_container(c):
@@ -150,6 +152,8 @@ def suite_container(c):
     check("marker" in t, "container state persists between commands (long-lived container)")
     r, t = c.run("012-workspace.sh", "ls README* tests >/dev/null && echo workspace-visible\n")
     check("workspace-visible" in t, "caller checkout mounted at the same path")
+    r, t = c.run("013-isolated.sh", "test -e \"$IR_BRANCH_DIR/.git\" && echo SEES-GIT || echo isolated\n")
+    check("isolated" in t and "SEES-GIT" not in t, "container cannot see the worker's git dir (token)")
 
 
 def main():
