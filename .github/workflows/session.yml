@@ -226,4 +226,5 @@ jobs:
         if: always()
         env:
           REASON: ${{ steps.worker.outputs.reason }}
-        run: echo "Session ended: ${REASON:-error (see the log)}" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "Session ended: ${REASON:-error (see the log)}" >> "$GITHUB_STEP_SUMMARY"
