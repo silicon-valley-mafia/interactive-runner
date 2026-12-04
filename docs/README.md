@@ -14,7 +14,7 @@ Nothing here is tool-specific: tools (e.g. OpenLane) are added by **profiles / h
 
 | layer | what | where |
 |---|---|---|
-| 1. worker (generic) | session loop, protocol, limits, container, SSH | `worker/`, `.github/workflows/session.yml` |
+| 1. worker (generic) | session loop, protocol, limits, container, SSH, virtual screen (GUI), private source | `worker/`, `.github/workflows/session.yml` |
 | 2. customization | profile (`setup.sh` + `exec.sh`), caller setup / exec hook, image | `profiles/`, caller repo |
 | 3. integration | a tool's own repo wires a profile in (OpenLane = planned) | e.g. `openlane-actions` |
 
@@ -24,6 +24,7 @@ Nothing here is tool-specific: tools (e.g. OpenLane) are added by **profiles / h
 |---|---|
 | [USAGE.md](USAGE.md) | starting a session (Actions tab, agent via MCP, other repos), several sessions at once |
 | [PROTOCOL.md](PROTOCOL.md) | the exact branch protocol: cmd/ ctl/ out/ files/ status.json |
+| [GUI.md](GUI.md) | `gui: true`: screenshots, keys, mouse, Alt+Tab, windows — for people, LLMs and agents |
 | [CUSTOMIZE.md](CUSTOMIZE.md) | profiles, setup scripts, exec hooks, images — how to add a tool (OpenLane plan) |
 | [LIMITS.md](LIMITS.md) | runner sizes, time limits, costs, GitHub terms, security |
 | [DESIGN.md](DESIGN.md) | architecture, decisions, tests, open items |
@@ -34,3 +35,7 @@ Nothing here is tool-specific: tools (e.g. OpenLane) are added by **profiles / h
   at the same time (runner + example profile, and `python:3.12-slim` container), each driven over git by a client
   job like an agent — all checks PASS, command round trip 5–11 s.
 - Profiles: `example` only. OpenLane integration comes second (plan in CUSTOMIZE.md).
+- Round 3 (2026-12-04): **GUI** (virtual screen, `.gui` command files, `irun-gui`; GUI.md) and **private source**
+  (`private_repo` + `private_token`: a licensed kit cloned read-only, only in private repos; USAGE.md §6).
+  Self-test run 47373841009 green 7/7 (38 unit tests; live Alt+Tab, click, typing, screenshots, container display,
+  private-source refusal + read-only token-free clone).
