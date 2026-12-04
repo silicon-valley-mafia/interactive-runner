@@ -165,6 +165,7 @@ def suite_gui(c):
     a = actives(t)
     check(r["exit"] == 0 and len(a) == 2, f"gui actions ran (active titles {a})")
     check(len(a) == 2 and a[0] == "term-two" and a[1] == "term-one", "Alt+Tab switches the active window")
+    check("active window: term-one)" in t, "screenshot line names the active window (caption)")
     shot = {f["path"]: f for f in r["files"]}.get("screen.png")
     check(bool(shot) and "skipped" not in shot, "automatic screenshot exported")
     if shot:
