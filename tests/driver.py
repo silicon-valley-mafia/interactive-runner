@@ -4,7 +4,7 @@
   python3 tests/driver.py --branch irun/st-host-123 --suite host
 Needs GH_TOKEN (contents: write) and GITHUB_REPOSITORY.
 """
-import argparse, hashlib, json, os, shutil, subprocess, sys, tempfile, time
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
 
 FAILS = []
 
@@ -205,16 +205,113 @@ def suite_container(c):
     check(actives(t) == ["ctr-session"], ".gui commands run on the runner in container mode")
 
 
+def files_json(c, name, f):
+    c.sync()
+    p = c.path(f"files/{name}/{f}")
+    return json.load(open(p)) if os.path.exists(p) else {}
+
+
+def picture(t):
+    """(kind, % drawn) from the `ol shot` caption line."""
+    m = re.search(r"picture: \S+ = (DEF|GDS) \S+ \(\d+x\d+, ([\d.]+)% drawn", t)
+    return (m.group(1), float(m.group(2))) if m else (None, 0.0)
+
+
+def run_watching(c, name, script, timeout):
+    """Commit a command, note whether partial output shows up before it ends (live output), wait for it."""
+    c.put({f"cmd/{name}": script}, f"cmd {name}")
+    stem, seen = name.rsplit(".", 1)[0], False
+    end = time.time() + timeout
+    while time.time() < end:
+        c.sync()
+        if os.path.exists(c.path(f"out/{stem}.json")):
+            break
+        p = c.path(f"out/{stem}.txt")
+        if os.path.exists(p) and "[STEP" in open(p).read():
+            seen = True
+            break
+        time.sleep(3)
+    r, t = c.wait_out(stem, timeout)
+    return r, t, seen
+
+
+def suite_openlane1(c):
+    """OpenLane 1 profile: the counter design step by step, as an agent would drive it."""
+    r, t = c.run("001-info.sh", "ol info\n", timeout=300)
+    check(r["exit"] == 0 and "openlane1 @" in t and "klayout:" in t and "/build" in t,
+          "ol info: OpenLane 1 container with its tools")
+
+    r, t = c.run("002-front.sh", "ol step synth floorplan\n", timeout=900)
+    m = files_json(c, "002-front", "metrics.json")
+    s = m.get("summary", {})
+    check(r["exit"] == 0 and "ol: new run" in t and m.get("stages_done") == ["synth", "floorplan"],
+          "ol step synth floorplan: new run, stages recorded")
+    check(s.get("status") == "in progress" and (s.get("cells (synth)") or 0) > 0,
+          f"mid-run metrics: in progress + cell count ({s.get('cells (synth)')})")
+    check("[ERROR]" not in t, "no error lines mid-run")
+    kind, pct = picture(t)
+    check(kind == "DEF" and pct >= 1.0 and os.path.exists(c.path("files/002-front/floorplan.png")),
+          f"floorplan picture exported and not empty (DEF {pct}% drawn)")
+
+    r, t, live = run_watching(c, "003-back.sh", "ol step place cts route\n", 1200)
+    m = files_json(c, "003-back", "metrics.json")
+    sta = m.get("sta", {})
+    check(r["exit"] == 0 and "ol: resuming run" in t and m.get("stages_done", [])[-3:] == ["place", "cts", "route"],
+          "ol step place cts route: resumed in a new process")
+    check(live, "live output while a step runs (Tcl output line-buffered)")
+    check(isinstance(sta.get("setup_worst_slack_ns"), (int, float)) and isinstance(sta.get("hold_worst_slack_ns"), (int, float)),
+          f"setup / hold slack reported ({sta.get('setup_worst_slack_ns')} / {sta.get('hold_worst_slack_ns')} ns)")
+
+    r, t = c.run("004-signoff.sh", "ol step signoff\n", timeout=1500)
+    m = files_json(c, "004-signoff", "metrics.json")
+    s, kd = m.get("summary", {}), m.get("kdrc") or {}
+    check(r["exit"] == 0 and s.get("status") == "flow completed", f"signoff: flow completed ({s.get('status')})")
+    check(s.get("router DRC") == 0 and s.get("Magic DRC") == 0 and s.get("LVS errors") == 0,
+          f"router DRC / Magic DRC / LVS = 0 ({s.get('router DRC')} / {s.get('Magic DRC')} / {s.get('LVS errors')})")
+    check("sky130A_mr.drc" in t and kd.get("violations") == 0, "KLayout signoff DRC with the full PDK deck: 0")
+    gds = [a for a in m.get("artifacts", []) if a["path"].endswith(".gds")]
+    check(len(gds) == 1 and len(gds[0]["sha256"]) == 64, "final GDS listed with sha256")
+    kind, pct = picture(t)
+    check(kind == "GDS" and pct >= 20.0, f"signoff picture is the GDS ({kind} {pct}% drawn)")
+    exported = [f["path"] for f in r["files"]]
+    check(not any(p.lower().endswith((".gds", ".def", ".lef", ".lib")) for p in exported),
+          f"no layout / kit files exported ({exported})")
+
+    r, t = c.run("005-negative.sh",
+                 'R=$(ol run)\n'
+                 'klayout -zz -r "$IR_WORKDIR/../../tests/inject_drc.py" -rd src=$R/results/final/gds/counter.gds -rd out=/tmp/bad.gds\n'
+                 'OL_KDRC_GDS=/tmp/bad.gds ol kdrc\necho ---good---\nol kdrc\n', timeout=600)
+    bad, _, good = t.partition("---good---")
+    nb = re.search(r"ol kdrc: (\d+) violation", bad)
+    ng = re.search(r"ol kdrc: (\d+) violation", good)
+    check(bool(nb) and int(nb.group(1)) >= 1 and "m1.1" in bad,
+          f"negative control: KLayout DRC finds an injected too-narrow met1 ({nb.group(1) if nb else '?'})")
+    check(bool(ng) and int(ng.group(1)) == 0, "KLayout DRC on the real GDS is 0 again")
+
+    r, t = c.run("006-save.sh",
+                 'set -e\nol save\nrm -rf "$(ol run)"\nol restore ol-save/$IR_OL_TAG.tar.gz\nOL_AUTO=0 ol step report\n'
+                 'echo restored-step-ok\n', timeout=600)
+    check(r["exit"] == 0 and "restored run" in t and "kdrc" in t and "restored-step-ok" in t,
+          "save -> delete -> restore -> resume a step")
+
+    c.sync()
+    learn = c.path("files/006-save/learn.md")
+    text = open(learn).read() if os.path.exists(learn) else ""
+    check(all(f"## {n}" in text for n in ("001-info", "002-front", "004-signoff", "006-save")),
+          "learning log keeps every command of the session")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--branch", required=True)
-    ap.add_argument("--suite", choices=["host", "container"], required=True)
+    ap.add_argument("--suite", choices=["host", "container", "openlane1"], required=True)
     a = ap.parse_args()
     c = Client(a.branch)
     c.wait_ready()
     try:
-        common(c)
-        {"host": suite_host, "container": suite_container}[a.suite](c)
+        if a.suite != "openlane1":  # the generic checks need a 20 s command limit; OpenLane steps need minutes
+            common(c)
+        {"host": suite_host, "container": suite_container, "openlane1": suite_openlane1}[a.suite](c)
     finally:
         c.put({"ctl/STOP": ""}, "STOP")
         end = time.time() + 120
