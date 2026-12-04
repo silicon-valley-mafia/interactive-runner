@@ -307,11 +307,72 @@ class TestResume(Base):
         self.assertEqual(self.reason, "STOP")
 
 
+FAKE_CLI = r'''#!/usr/bin/env python3
+# Fake container CLI: `exec [-i] [-w dir] [-e K]... NAME cmd...` runs cmd on this machine in a NEW session,
+# like a real container runtime: killing this client does NOT stop the command (the bug the wrapper fixes).
+import os, subprocess, sys
+a = sys.argv[1:]
+assert a[0] == "exec", a
+a, cwd = a[1:], None
+while a and a[0].startswith("-"):
+    if a[0] == "-i": a = a[1:]
+    elif a[0] == "-w": cwd, a = a[1], a[2:]
+    elif a[0] == "-e": a = a[2:]
+    else: raise SystemExit("unknown flag " + a[0])
+p = subprocess.Popen(a[1:], cwd=cwd, start_new_session=True)
+sys.exit(p.wait())
+'''
+
+
+class TestContainerMode(Base):
+    def start_ctr(self, **kw):
+        cli = os.path.join(self.tmp, "fakectr")
+        with open(cli, "w") as f:
+            f.write(FAKE_CLI)
+        os.chmod(cli, 0o755)
+        self.start(container="ctr1", container_cli=cli, **kw)
+
+    def test_exit_code_and_env_through_wrapper(self):
+        self.start_ctr()
+        self.put("cmd/001.sh", 'echo "export Z=zz" >> "$IR_ENV"\n')
+        self.wait_for("out/001.json")
+        self.put("cmd/002.sh", "echo z=$Z; exit 5\n")
+        self.wait_for("out/002.json")
+        self.assertEqual(self.out("002")["exit"], 5)
+        self.assertIn("z=zz", self.txt("002"))
+        self.stop()
+
+    def test_cancel_stops_the_process_inside_the_container(self):
+        self.start_ctr(live_s=0.3)
+        marker = os.path.join(self.tmp, "still-running")
+        self.put("cmd/001.sh", f"echo started; sleep 3; touch {marker}\n")
+        end = time.time() + 10
+        while time.time() < end and "started" not in (open(os.path.join(self.br, "out", "001.txt")).read()
+                                                      if os.path.exists(os.path.join(self.br, "out", "001.txt")) else ""):
+            time.sleep(0.1)
+        self.put("ctl/cancel-001", "")
+        self.wait_for("out/001.json")
+        self.assertTrue(self.out("001")["cancelled"])
+        time.sleep(4)
+        self.assertFalse(os.path.exists(marker), "command kept running inside the container after cancel")
+        self.stop()
+
+    def test_timeout_stops_the_process_inside_the_container(self):
+        self.start_ctr(cmd_timeout=1)
+        marker = os.path.join(self.tmp, "still-running2")
+        self.put("cmd/001.sh", f"(sleep 3; touch {marker}) & sleep 3\n")
+        self.wait_for("out/001.json")
+        self.assertTrue(self.out("001")["timed_out"])
+        time.sleep(4)
+        self.assertFalse(os.path.exists(marker), "child kept running inside the container after timeout")
+        self.stop()
+
+
 class TestArgv(unittest.TestCase):
     def test_container_argv(self):
         a = irun.default_argv("/s/001.py", "/s/env.sh", {"container": "irun-x", "workdir": "/w"})
         self.assertEqual(a[:5], ["docker", "exec", "-i", "-w", "/w"])
-        self.assertEqual(a[-3:], ["irun-x", "python3", "/s/001.py"])
+        self.assertEqual(a[-7:], ["irun-x", "sh", "-c", irun.WRAP, "irun-wrap", "python3", "/s/001.py"])
         self.assertIn("IR_FILES", a)
 
     def test_container_passes_ir_vars_but_not_secrets(self):
