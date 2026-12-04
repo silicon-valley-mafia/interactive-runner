@@ -27,7 +27,9 @@ shot() {
     ffmpeg -loglevel error -y -f x11grab -i "$DISPLAY" -frames:v 1 \
       ${s:+-vf "scale=iw*${s%\%}/100:-1"} "$f"
   fi || { echo "screenshot failed"; return 1; }
-  echo "screenshot: $f ($(stat -c %s "$f") bytes, $(xdotool getdisplaygeometry | tr ' ' x) screen)"
+  # caption: lets a reader who cannot see the image follow the run
+  echo "screenshot: $f ($(stat -c %s "$f") bytes, $(xdotool getdisplaygeometry | tr ' ' x) screen," \
+       "active window: $(xdotool getactivewindow getwindowname 2>/dev/null || echo none))"
 }
 
 findwin() {  # first visible window whose title, else class, contains $1 (programs often retitle their windows)
