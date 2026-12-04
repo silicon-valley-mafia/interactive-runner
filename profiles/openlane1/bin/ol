@@ -25,6 +25,16 @@ ALL="synth floorplan place cts route sta gds lvs drc antenna report kdrc"
 SIGNOFF="sta gds lvs drc antenna report kdrc"
 
 die() { echo "ol: $*" >&2; exit 2; }
+# the signoff GDS: results/final/gds/<top>.gds (Magic), else signoff/<top>.gds, else any GDS of the run
+final_gds() {
+  local top f; top=$(cfgval DESIGN_NAME)
+  for f in "$RUN/results/final/gds/$top.gds" "$RUN/results/signoff/$top.gds" "$RUN"/results/final/gds/*.gds "$RUN"/results/signoff/*.gds; do
+    if [ -f "$f" ]; then echo "$f"; return 0; fi
+  done
+  return 1
+}
+# last stage that changed the layout (floorplan / place / cts / route / gds), from runs/<tag>/ol-stages.txt
+last_layout_stage() { grep -xE 'floorplan|place|cts|route|gds' "$RUN/ol-stages.txt" 2>/dev/null | tail -1; }
 cfgval() { sed -n "s/^set ::env($1) \"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$RUN/config.tcl" 2>/dev/null | tail -1; }
 
 stage_tcl() {
@@ -39,7 +49,7 @@ stage_tcl() {
     lvs) echo "run_magic_spice_export; run_lvs" ;;
     drc) echo "run_magic_drc" ;;
     antenna) echo "run_antenna_check" ;;
-    report) echo 'save_final_views; calc_total_runtime' ;;
+    report) echo 'save_final_views; calc_total_runtime; generate_final_summary_report' ;;
     *) return 1 ;;
   esac
 }
@@ -108,7 +118,6 @@ do_step() {
         echo "save_state {ol step: $s done}"
         echo "set _f [open \$::env(RUN_DIR)/ol-stages.txt a]; puts \$_f $s; close \$_f"
       done
-      echo 'if { [catch {generate_final_summary_report} e] } { puts "\[WARNING\]: ol: metrics report: $e" }'
       echo 'puts "\[INFO\]: ol step: done (index $::env(CURRENT_INDEX))"'
     } > "$f"
     run_tcl "$f" || rc=$?
@@ -165,10 +174,9 @@ do_shot() {
   case "$name" in *[!A-Za-z0-9._-]*|"") die "bad picture name '$name'";; esac
   if [ -z "$src" ]; then
     [ -d "$RUN" ] || { echo "ol shot: no run yet"; return 0; }
-    src=$(ls -t "$RUN"/results/final/gds/*.gds "$RUN"/results/signoff/*.gds 2>/dev/null | head -1)
-    # a GDS only counts if it is newer than the current layout (DEF); else draw the DEF
-    def=$(cfgval CURRENT_DEF)
-    if [ -n "$def" ] && [ -f "$def" ] && { [ -z "$src" ] || [ "$def" -nt "$src" ]; }; then src=$def; fi
+    # the GDS once the last layout-changing stage was gds; otherwise the current layout (DEF)
+    if [ "$(last_layout_stage)" = gds ]; then src=$(final_gds); fi
+    if [ -z "$src" ]; then def=$(cfgval CURRENT_DEF); [ -n "$def" ] && [ -f "$def" ] && src=$def; fi
   fi
   [ -n "$src" ] && [ -f "$src" ] || { echo "ol shot: nothing to draw yet"; return 0; }
   case "$src" in
@@ -188,9 +196,14 @@ do_shot() {
 do_kdrc() {
   [ -d "$RUN" ] || die "no run yet ($RUN)"
   local gds deck top rep n rc t0 o opts=()
-  gds=${OL_KDRC_GDS:-$(ls -t "$RUN"/results/final/gds/*.gds "$RUN"/results/signoff/*.gds 2>/dev/null | head -1)}
+  gds=${OL_KDRC_GDS:-$(final_gds)}
   [ -n "$gds" ] && [ -f "$gds" ] || die "kdrc needs a GDS: run 'ol step gds' first (or set OL_KDRC_GDS)"
-  deck=${OL_KDRC_DECK:-$(ls "$PDK_ROOT/$PDK/libs.tech/klayout/drc/${PDK}_mr.drc" "$PDK_ROOT/$PDK/libs.tech/klayout/drc/${PDK}.lydrc" 2>/dev/null | head -1)}
+  deck=${OL_KDRC_DECK:-}
+  if [ -z "$deck" ]; then  # preference order: the full manufacturing deck first (ls would sort .lydrc first)
+    for o in "$PDK_ROOT/$PDK/libs.tech/klayout/drc/${PDK}_mr.drc" "$PDK_ROOT/$PDK/libs.tech/klayout/drc/${PDK}.lydrc"; do
+      if [ -f "$o" ]; then deck=$o; break; fi
+    done
+  fi
   [ -n "$deck" ] && [ -f "$deck" ] || die "no KLayout DRC deck for $PDK in the PDK (set OL_KDRC_DECK)"
   top=$(cfgval DESIGN_NAME); top=${top:-$(basename "$gds" .gds)}
   mkdir -p "$RUN/reports/signoff/kdrc"
