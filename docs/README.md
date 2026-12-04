@@ -30,6 +30,7 @@ Nothing here is tool-specific: tools (e.g. OpenLane) are added by **profiles / h
 
 ## Status (2026-12-04)
 
-- Worker built: 23 unit tests, 12/12 mutants killed; live self-test = two sessions at once (runner + container)
-  driven by client jobs — see the Actions tab, workflow "Self-test".
+- Worker built and **verified live**: 26 unit tests, 18/18 mutants killed; self-test run 47354395638 = two sessions
+  at the same time (runner + example profile, and `python:3.12-slim` container), each driven over git by a client
+  job like an agent — all checks PASS, command round trip 5–11 s.
 - Profiles: `example` only. OpenLane integration comes second (plan in CUSTOMIZE.md).
