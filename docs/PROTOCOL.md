@@ -1,0 +1,75 @@
+# Session branch protocol (schema 1)
+
+One session = one branch `irun/<session>` (prefix configurable) in the repo whose workflow started it.
+The branch is an orphan branch holding only control files; the code stays on your normal branches.
+
+## Who writes what
+
+| path | writer | meaning |
+|---|---|---|
+| `cmd/<name>.<ext>` | client | a command. Runs **once**, in **sorted file-name order** (use `001-`, `002-` …) |
+| `ctl/STOP` | client | end the session (a running command is stopped too) |
+| `ctl/cancel-<name>` | client | stop the running command `<name>` |
+| `ctl/extend-<anything>` | client | file content = extra minutes (default 30, max 360 per file); each file counts once; capped by the job limit |
+| `out/<name>.txt` | runner | stdout + stderr (last `output_max_kb`, default 1 MB). `[running]` at start, refreshed every `live_output_seconds` while running |
+| `out/<name>.json` | runner | result — appears when the command is finished (see below) |
+| `files/<name>/…` | runner | copies of files the command put in `$IR_FILES` (≤ 5 MB each, ≤ 25 MB per command) |
+| `status.json` | runner | session state (below) |
+| `README.md` | runner | short version of this page |
+
+The client only writes `cmd/` and `ctl/`, the runner only the rest, so concurrent pushes never conflict
+(each side rebases and retries).
+
+## Command files
+
+- Name: `A-Z a-z 0-9 . _ -`, starts with a letter or digit, ≤ 100 chars. `<name>` = file name without the last
+  extension (`001-synth.sh` → `001-synth`). Two files with the same `<name>` → the second gets `out/<name>.dup.json`
+  with an `error`; bad names get `out/<sanitized>.rejected.json`.
+- Interpreter by extension: `.sh`/`.bash` → bash, `.py` → python3, `.tcl` → tclsh, `.pl` → perl; anything else
+  is executed directly (needs a `#!` line).
+- Working directory: the session `workdir` (default: the checked-out repo). Files persist between commands.
+- `.sh` commands first source `$IR_ENV`: `echo 'export X=1' >> "$IR_ENV"` keeps `X` for later commands.
+- Environment: `IR_CMD_NAME`, `IR_CMD_FILE`, `IR_FILES`, `IR_ENV`, `IR_WORKDIR`, `IR_SESSION`, `IR_STATE` and every
+  other `IR_*` setting. The job token (`GH_TOKEN`, `GITHUB_TOKEN`, runtime tokens) is **removed**.
+- A command that was already answered (`out/<name>.json` exists) is never run again — also after a resume.
+
+## `out/<name>.json`
+
+```json
+{"name": "001-synth", "file": "001-synth.sh", "exit": 0, "seconds": 12.4,
+ "started": "2026-12-04T14:00:00Z", "finished": "2026-12-04T14:00:12Z",
+ "timed_out": false, "cancelled": false, "output_bytes": 5310, "output_truncated": false,
+ "files": [{"path": "report.txt", "bytes": 120}, {"path": "big.gds", "bytes": 9000000, "skipped": "too large"}]}
+```
+
+Rejected files: `{"name", "file", "exit": null, "error", "finished"}`.
+A timed-out or cancelled command has the kill signal's exit code (e.g. `-15`) and `"timed_out"`/`"cancelled": true`.
+
+## `status.json`
+
+```json
+{"schema": 1, "session": "debug-1", "branch": "irun/debug-1", "state": "ready",
+ "reason": null, "run": "https://github.com/o/r/actions/runs/1", "profile": null, "image": null,
+ "workdir": "/home/runner/work/r/r", "started": "…", "ends_by": "…", "idle_ends_by": "…",
+ "poll_seconds": 10, "live_output_seconds": 60, "command_timeout_s": 1800,
+ "commands": {"done": 3, "running": null, "last": "003-x"},
+ "ssh": null, "runner": {"os": "linux", "cpus": 4, "mem_gb": 15.6, "disk_free_gb": 20.1}, "updated": "…"}
+```
+
+`state`: `ready` (waiting) → `running` (a command runs) → `ended` (`reason`: `STOP`, `time limit`, `idle for N min`).
+`updated` is refreshed at least every 5 min (heartbeat) and on every change. If `updated` is much older than that
+and `state` is not `ended`, the job died (cancelled / out of time): start a new session.
+
+## Timing
+
+- A new command is picked up within `poll_seconds` (default 10) — round trip ≈ 10–20 s + the command's run time.
+- After the session starts it is `ready` within ~1–2 min (runner start + checkout + setup + image pull).
+- Session ends at the first of: `ctl/STOP`, `session_minutes` (+ extensions), `idle_minutes` without commands
+  (default 30; 0 = off), the job limit minus 10 min.
+
+## Resume and reuse
+
+Starting a session with a name whose branch already exists **resumes** it: answered commands are skipped,
+old `STOP` and `extend` files are ignored. The new runner is a fresh machine — files from the old session's
+workdir are gone (commit what you need via `$IR_FILES`). If the old session is still alive (`state` ready/running
+and `updated` < 15 min ago) the new one refuses to start ("still served by another runner").

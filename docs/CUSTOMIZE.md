@@ -1,0 +1,70 @@
+# Customizing: profiles, setup scripts, exec hooks, images
+
+The worker is generic. Everything tool-specific plugs in through four hooks, applied in this order:
+
+| # | hook | input | runs | typical use |
+|---|---|---|---|---|
+| 1 | profile setup | `profile: <name>` → `profiles/<name>/setup.sh` | once, on the runner, before the session | install a tool, pull its image, download a PDK, export settings |
+| 2 | caller setup | `setup: path/in/your/repo.sh` | once, after 1 | project-specific preparation |
+| 3 | image | `image:` (or `IR_IMAGE` exported by 1/2) | one long-lived container for the whole session | run all commands inside a tool image; state inside it persists |
+| 4 | exec hook | `exec_hook:` (yours) or `profiles/<name>/exec.sh` | for **every** command: `bash <hook> <command file>` | run commands through the tool's own wrapper |
+
+Without any of them, commands run directly on the runner (Ubuntu, with sudo).
+
+## Setup scripts (1, 2)
+
+Run with bash in the caller checkout. To pass settings on, append `NAME=value` lines to `$GITHUB_ENV`:
+
+```bash
+# profiles/mytool/setup.sh
+pip install --quiet mytool==1.2
+echo "IR_IMAGE=ghcr.io/me/mytool:1.2" >> "$GITHUB_ENV"     # switch to container mode
+echo "IR_MYTOOL_HOME=/opt/mytool"     >> "$GITHUB_ENV"     # every IR_* reaches commands (also in the container)
+```
+
+Settings a setup script may override this way: `IR_IMAGE`, `IR_CONTAINER_OPTIONS`, `IR_CONTAINER_USER`,
+`IR_SESSION_MINUTES`, `IR_IDLE_MINUTES`, `IR_CMD_TIMEOUT`, `IR_POLL_S`, `IR_LIVE_S`, `IR_OUT_MAX_KB`, `IR_EXEC_HOOK`.
+
+## Image (3)
+
+`docker run -d … sleep infinity` once; each command = `docker exec -w <workdir>`. The repo checkout and the
+runner temp dir are mounted at the **same paths** inside, so `$IR_FILES`, `$IR_ENV` and your files just work.
+`container_options` adds mounts/env; `container_user` picks the user (default: the image's, usually root — files
+it creates in the checkout are then root-owned). Images without bash can use `.py` or `#!` commands.
+
+## Exec hook (4)
+
+Called as `bash <hook> <command file>` with the command's environment; its output and exit code become the
+command's. To add something around the normal behaviour, end with:
+
+```bash
+exec python3 "$IR_HOME/worker/irun.py" --exec-default "$1"
+```
+
+(`--exec-default` = host or container execution with `$IR_ENV` sourcing — see `profiles/example/exec.sh`.)
+A caller `exec_hook` replaces the profile's.
+
+## Writing a profile
+
+```
+profiles/<name>/
+  setup.sh    optional
+  exec.sh     optional
+```
+
+Add a row to `profiles/README.md`, and a self-test job (copy the `host` + `host-client` pair in
+`.github/workflows/selftest.yml`, with a driver suite that checks the tool).
+
+## Planned integration: OpenLane (second step, not built yet)
+
+Goal: replace openlane-actions' own session loop with this worker, keeping its flow steps.
+
+| piece | OpenLane 1 (default) | OpenLane 2 / LibreLane |
+|---|---|---|
+| setup.sh | `make get-openlane` + `make pdk` (pinned ref), copy the design to `designs/<name>` | `pip install openlane==…`, pre-fetch PDK with the job token |
+| image | none (OL1's own Makefile starts its container per command) | `IR_IMAGE=ghcr.io/efabless/openlane2:<ver>` + PDK mount via `IR_CONTAINER_OPTIONS` |
+| exec.sh | `make -f Makefile -f ci.mk ci_exec` with `CI_CMD` (no `-ti`) | default (`--exec-default`) |
+| workdir | `/openlane/designs/<name>` inside | the design dir |
+
+Either as `profiles/openlane1` / `profiles/openlane2` here, or as hooks inside openlane-actions calling
+`session.yml` with `setup:`/`exec_hook:`. To be decided with the Coach.

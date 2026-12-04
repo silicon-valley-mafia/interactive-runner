@@ -1,0 +1,35 @@
+# Interactive runner — documentation
+
+A **general-purpose interactive worker** on a GitHub-hosted runner. A session keeps a runner up and
+runs the commands that a person or an AI agent commits to a **session branch**; output is committed back.
+Nothing here is tool-specific: tools (e.g. OpenLane) are added by **profiles / hooks** on top.
+
+```
+ agent / person                          GitHub-hosted runner (one job = one session)
+ ─────────────────                       ──────────────────────────────────────────────
+ commit cmd/001-x.sh  ─┐                 ┌─ worker/irun.py polls the branch every N s
+                       ├─ branch irun/<session> ─┤  runs the command (host or container,
+ read out/001-x.txt  ◄─┘                 └─ via profile / exec hook) and commits out/, files/, status.json
+```
+
+| layer | what | where |
+|---|---|---|
+| 1. worker (generic) | session loop, protocol, limits, container, SSH | `worker/`, `.github/workflows/session.yml` |
+| 2. customization | profile (`setup.sh` + `exec.sh`), caller setup / exec hook, image | `profiles/`, caller repo |
+| 3. integration | a tool's own repo wires a profile in (OpenLane = planned) | e.g. `openlane-actions` |
+
+## Documents
+
+| file | read it for |
+|---|---|
+| [USAGE.md](USAGE.md) | starting a session (Actions tab, agent via MCP, other repos), several sessions at once |
+| [PROTOCOL.md](PROTOCOL.md) | the exact branch protocol: cmd/ ctl/ out/ files/ status.json |
+| [CUSTOMIZE.md](CUSTOMIZE.md) | profiles, setup scripts, exec hooks, images — how to add a tool (OpenLane plan) |
+| [LIMITS.md](LIMITS.md) | runner sizes, time limits, costs, GitHub terms, security |
+| [DESIGN.md](DESIGN.md) | architecture, decisions, tests, open items |
+
+## Status (2026-12-04)
+
+- Worker built: 23 unit tests, 12/12 mutants killed; live self-test = two sessions at once (runner + container)
+  driven by client jobs — see the Actions tab, workflow "Self-test".
+- Profiles: `example` only. OpenLane integration comes second (plan in CUSTOMIZE.md).

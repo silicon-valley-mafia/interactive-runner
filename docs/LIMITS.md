@@ -1,0 +1,40 @@
+# Limits, costs, terms, security
+
+## GitHub-hosted runner (ubuntu-latest)
+
+| repo | CPU | RAM | free disk | minutes |
+|---|---|---|---|---|
+| public | 4 | 16 GB | ~14 GB (more after cleanup) | free |
+| private (GitHub Free) | 2 | 8 GB | ~14 GB | 2,000 / month, shared by all private repos |
+
+- One job (= one session) lasts at most **6 h** (`timeout_minutes` default 350; the worker stops 10 min earlier).
+- Up to 20 concurrent jobs per account on GitHub Free.
+- Artifacts: 500 MB storage on private repos (GitHub Free).
+- A session that is idle still uses minutes → `idle_minutes` (default 30) ends it.
+
+## Worker limits (inputs)
+
+| input | default |
+|---|---|
+| `command_timeout_s` | 1800 per command |
+| `output_max_kb` | 1024 (tail kept) |
+| file export | ≤ 5 MB per file, ≤ 25 MB per command (`IR_FILE_MAX_KB`, `IR_FILES_TOTAL_MB`) |
+| `ctl/extend-*` | ≤ 360 min per file, never beyond the job limit |
+
+Every command produces 2–4 commits on the session branch (more with live output). Delete old session branches.
+
+## GitHub terms
+
+GitHub Actions may be used for the repository's own software work: building, testing, running and debugging
+the project (e.g. a chip design's flow). It must **not** be used as a general-purpose remote computer unrelated
+to the repo, for crypto mining, or to serve a public service. Run sessions **in the project's own repo**
+(templates/interactive.yml), for that project's work.
+
+## Security
+
+- Whoever can push to the session branch can run commands on the runner. On a public repo that is only people
+  with write access, but **outputs are public** — never print secrets. Use a private repo for private work.
+- The job token is removed from every command's environment; the runner pushes with it itself.
+- The caller decides permissions (`contents: write` is all the worker needs). Don't pass extra secrets into
+  sessions unless a command really needs them (they would be readable by every command).
+- SSH (tmate) only accepts the SSH keys published on the starting user's GitHub account.
