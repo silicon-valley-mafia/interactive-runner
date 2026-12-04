@@ -50,10 +50,15 @@ do_private() {
     exit 1
   fi
   local sha; sha=$(git -C "$dest/src" rev-parse HEAD)
+  # sha256 of every kit file: the runner refuses to export identical copies under any name (e.g. .v models)
+  (cd "$dest/src" && find . -path ./.git -prune -o -type f -print0 | xargs -0 -r sha256sum) \
+    | cut -d" " -f1 | sort -u > "$dest/kit.sha256"
+  genv IR_PRIVATE_HASHES "$dest/kit.sha256"
   chmod -R a-w "$dest/src"
   genv IR_PRIVATE_DIR "$dest/src"
   genv IR_PRIVATE_COMMIT "$sha"
-  echo "private source $repo @ ${sha:0:12} -> $dest/src (read-only, $(du -sh "$dest/src" | cut -f1))"
+  echo "private source $repo @ ${sha:0:12} -> $dest/src (read-only, $(du -sh "$dest/src" | cut -f1)," \
+       "$(wc -l < "$dest/kit.sha256") distinct files hashed)"
 }
 
 do_gui() {
