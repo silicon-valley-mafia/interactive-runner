@@ -12,7 +12,8 @@ OpenLane-only session loop in `openlane-actions` (scripts/ol.sh `session`), whic
 |---|---|---|
 | worker | `worker/irun.py` (stdlib Python) | session loop, protocol, limits, file export, status |
 | transports | `GitTransport` / `LocalTransport` in irun.py | branch on GitHub / plain folder (tests, future self-hosted) |
-| host glue | `worker/ir.sh` | profile loading, container start/stop, tmate SSH |
+| host glue | `worker/ir.sh` | profile loading, private source, virtual screen, container start/stop, tmate SSH |
+| GUI actions | `worker/gui.sh` (+ `worker/bin/irun-gui`) | screenshots, keys, mouse, windows; `.gui` command files |
 | workflow | `.github/workflows/session.yml` | reusable entry point; inputs → `IR_*` settings |
 | profiles | `profiles/<name>/` | tool-specific setup + exec hook |
 
@@ -37,6 +38,10 @@ OpenLane-only session loop in `openlane-actions` (scripts/ol.sh `session`), whic
 | D15 | per-command `peak_rss_mb` (wait4) + session `resources` peaks | memory kills during placement must be visible early |
 | D16 | OpenLane integration = profiles in this repo; openlane-actions reuses them | Coach review: one protocol in one place; a second session only sets `profile:` |
 | D17 | `$IR_ENV` is sourced for every command type, not only `.sh` | found in the first MCP-driven session (a `.py` command did not see a value) |
+| D18 | GUI = Xvfb + openbox + xdotool, driven through the same branch protocol (screenshots as `files/`) | Deepesh 2026-12-04: the viewer (person, LLM or agent) must see the screen and use Alt+Tab / clicks; no new channel or open port needed |
+| D19 | `.gui` files run on the runner, never through the exec hook or container | the screen lives on the runner; a profile hook (e.g. OpenLane container) must not swallow GUI actions |
+| D20 | `focus`/`waitfor` match title, then class | found live: the runner's bash prompt retitles xterm, so title-only matching timed out |
+| D21 | private source: clone with a one-time auth header, read-only, refused unless the calling repo is private | Deepesh 2026-12-04: SCL lives in a private repo + PAT; licence forbids redistribution, and session outputs are committed |
 
 ## Tests
 
@@ -54,7 +59,16 @@ OpenLane-only session loop in `openlane-actions` (scripts/ol.sh `session`), whic
   is really gone", "checkout stores no token", "container cannot see the worker's git dir"); then branches deleted.
   First fully green run: 47354395638 (round trips 5–11 s).
 
+Round 3 (GUI + private source): 38 unit tests; live self-test run 47373841009 green 7/7. Lessons from the live runs:
+openbox exits on GitHub runners unless started with `--sm-disable` (no WM → "_NET_ACTIVE_WINDOW not supported");
+shells retitle xterm windows (D20). The private-source job proves refusal in a public repo and a read-only clone
+with no token in `.git/config` (with `gh` faked to report private).
+
 ## Open
+
+- MCP image return mode so LLM clients see screenshots directly (custom GitHub MCP `read_file_any_size`).
+- Live remote desktop (noVNC behind a password / tunnel) — only for private repos.
+- Private source not yet run against the real SCL repo (needs Deepesh's PAT + repo name).
 
 - OpenLane integration (CUSTOMIZE.md plan) — second step, with the Coach.
 - tmate SSH not yet tested live (needs an SSH key on Deepesh's GitHub account).
