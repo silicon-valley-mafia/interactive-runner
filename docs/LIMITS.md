@@ -38,8 +38,10 @@ Open PDKs (sky130, gf180) may be used anywhere. **Licensed foundry kits** usuall
 redistribution — committing their files (LEF, Liberty, GDS, rule decks) to any repo, or uploading them as a
 public artifact or in a public log, can break the licence. Rules:
 
-- Never put a licensed kit in a repo. Bring it in at run time from a secret / private source (profile setup).
-- Run licensed-kit sessions only from a **private** repo.
+- Never put a licensed kit in a **public** repo. Keep it in its own private repo and bring it in at run time with
+  `private_repo` + `private_token` (USAGE.md §6): read-only clone, token not stored.
+- Run licensed-kit sessions only from a **private** repo — `private_repo` is refused otherwise.
+- Screenshots (`gui: true`) are outputs too: a layout shown on screen is in the PNG. Same rule.
 - The runner's deny-list (`IR_FILES_DENY`, PROTOCOL.md) blocks kit/layout file types from `files/` by default;
   it cannot stop a command from printing a file's contents to `out/<name>.txt` — don't `cat` kit files.
 
