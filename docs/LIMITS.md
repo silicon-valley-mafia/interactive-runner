@@ -32,6 +32,17 @@ the project (e.g. a chip design's flow). It must **not** be used as a general-pu
 to the repo, for crypto mining, or to serve a public service. Run sessions **in the project's own repo**
 (templates/interactive.yml), for that project's work.
 
+## PDKs and foundry kits (licences)
+
+Open PDKs (sky130, gf180) may be used anywhere. **Licensed foundry kits** usually allow use but forbid
+redistribution — committing their files (LEF, Liberty, GDS, rule decks) to any repo, or uploading them as a
+public artifact or in a public log, can break the licence. Rules:
+
+- Never put a licensed kit in a repo. Bring it in at run time from a secret / private source (profile setup).
+- Run licensed-kit sessions only from a **private** repo.
+- The runner's deny-list (`IR_FILES_DENY`, PROTOCOL.md) blocks kit/layout file types from `files/` by default;
+  it cannot stop a command from printing a file's contents to `out/<name>.txt` — don't `cat` kit files.
+
 ## Security
 
 - Whoever can push to the session branch can run commands on the runner. On a public repo that is only people
