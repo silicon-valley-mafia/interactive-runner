@@ -1,0 +1,38 @@
+# Copy to <your repo>/.github/workflows/interactive.yml
+# Start it from the Actions tab or let an agent start it (actions_run_trigger → run_workflow).
+# Then commit commands to branch irun/<session>; see interactive-runner docs/PROTOCOL.md.
+name: Interactive session
+
+on:
+  workflow_dispatch:
+    inputs:
+      session:
+        description: "Session name (branch irun/<name>); empty = run id"
+        default: ""
+      image:
+        description: "Container image (empty = run on the runner)"
+        default: ""
+      session_minutes:
+        default: "60"
+      idle_minutes:
+        default: "30"
+      ssh:
+        description: "Also SSH for you (needs an SSH key on your GitHub account)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  session:
+    uses: silicon-valley-mafia/interactive-runner/.github/workflows/session.yml@main
+    with:
+      session: ${{ inputs.session }}
+      image: ${{ inputs.image }}
+      session_minutes: ${{ fromJSON(inputs.session_minutes) }}
+      idle_minutes: ${{ fromJSON(inputs.idle_minutes) }}
+      ssh: ${{ inputs.ssh }}
+      # profile: <name>          # built-in profile (interactive-runner/profiles)
+      # setup: tools/setup.sh    # your own setup script in this repo
+      # exec_hook: tools/exec.sh # your own command wrapper in this repo
