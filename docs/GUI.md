@@ -93,7 +93,7 @@ program started by a container command shows up on the same screen. Drive it wit
 |---|---|
 | person | open `files/<name>/screen.png` on GitHub (branch `irun/<session>`) |
 | agent with file tools | read `files/<name>/screen.png` (binary): e.g. custom MCP `read_file_any_size` (base64); check `sha256` from `out/<name>.json` |
-| agent that can see images | decode the PNG and look at it — then decide the next `click` / `key`. (Planned: an image return mode in the custom GitHub MCP so LLM clients get the picture directly instead of base64 text.) |
+| agent that can see images | custom GitHub MCP `read_file_any_size` with `as: "image"` (runner 0.41.0+): the PNG comes back as an MCP image item (whole file, ≤ 1 MiB) — then decide the next `click` / `key`. Whether the picture is shown depends on the client: Claude Desktop / Cursor / VS Code render image items; Copilot Studio agents (verified 2026-12-04) receive it but do not render it — use the caption line and `windows` / `active` there. |
 
 Every screenshot also prints a **caption line** to `out/<name>.txt`, e.g.
 `screenshot: …/screen.png (11882 bytes, 1600x1000 screen, active window: term-one)`, so a reader that cannot see
