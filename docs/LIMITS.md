@@ -34,7 +34,11 @@ to the repo, for crypto mining, or to serve a public service. Run sessions **in 
 
 - Whoever can push to the session branch can run commands on the runner. On a public repo that is only people
   with write access, but **outputs are public** — never print secrets. Use a private repo for private work.
-- The job token is removed from every command's environment; the runner pushes with it itself.
+- The job token is removed from every command's environment and checkouts don't store it (`persist-credentials: false`).
+  In **container mode** commands cannot reach it at all (only the workspace and the session state dir are mounted).
+  On the **host** this is best-effort: commands run as the same user as the worker, which keeps the token in its own
+  git config, so a determined command could find it. The token only has the caller's permissions (`contents: write`)
+  and expires when the job ends. Use container mode when commands are not fully trusted.
 - The caller decides permissions (`contents: write` is all the worker needs). Don't pass extra secrets into
   sessions unless a command really needs them (they would be readable by every command).
 - SSH (tmate) only accepts the SSH keys published on the starting user's GitHub account.
