@@ -282,6 +282,7 @@ class Worker:
                         self.write_status("running")
                         self.t.push(f"live: {stem} ({int(t - t0)} s)")
                 if proc.poll() is None:
+                    container_kill(self.c, self.state, stem)  # no-op on the host
                     kill_tree(proc)
         rc = proc.returncode if proc else 127
         secs = round(now() - t0, 1)
@@ -434,8 +435,38 @@ def default_argv(script, env_file, cfg, env=None):
         env_args = []
         for k in sorted(keys):
             env_args += ["-e", k]
-        return [cli, "exec", "-i", "-w", cfg["workdir"]] + env_args + [c] + argv
+        # Killing the `exec` client does not stop the process inside the container, so the command runs in its
+        # own session/process group (setsid, or python3/perl fallback) and records the group id; container_kill()
+        # ends that group. (dash ignores `set -m` without a tty, so job control is not used.)
+        return [cli, "exec", "-i", "-w", cfg["workdir"]] + env_args + [c, "sh", "-c", WRAP, "irun-wrap"] + argv
     return argv
+
+
+WRAP = ('if command -v setsid >/dev/null 2>&1; then setsid "$@" & '
+        'elif command -v python3 >/dev/null 2>&1; then '
+        'python3 -c "import os,sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])" "$@" & '
+        'elif command -v perl >/dev/null 2>&1; then perl -e "use POSIX; POSIX::setsid(); exec @ARGV" "$@" & '
+        'else "$@" & fi; '
+        'echo $! > "$IR_STATE/pid-$IR_CMD_NAME"; wait $!')
+
+
+def container_kill(cfg, state_dir, stem):
+    """Stop the process group of command <stem> inside the session container (TERM, then KILL)."""
+    c = cfg.get("container")
+    if not c:
+        return
+    cli = cfg.get("container_cli") or "docker"
+    pidfile = os.path.join(state_dir, "pid-" + stem)
+    # group kill; if the command is not a group leader (no setsid/python3/perl in the image) kill the pid only
+    script = ('p=$(cat "$1" 2>/dev/null) || exit 0; '
+              'kill -TERM -- "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null || exit 0; '
+              'i=0; while { kill -0 -- "-$p" || kill -0 "$p"; } 2>/dev/null && [ $i -lt 20 ]; do sleep 0.5; i=$((i+1)); done; '
+              'kill -KILL -- "-$p" 2>/dev/null; kill -KILL "$p" 2>/dev/null; exit 0')
+    try:
+        subprocess.run([cli, "exec", c, "sh", "-c", script, "irun-kill", pidfile], timeout=30,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def session_readme(c):
