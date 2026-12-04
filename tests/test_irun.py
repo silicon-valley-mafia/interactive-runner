@@ -366,6 +366,33 @@ class TestGracefulStop(Base):
         self.stop()
 
 
+class TestGuiRouting(Base):
+    def test_gui_files_bypass_hook_and_container(self):
+        w = irun.Worker(irun.LocalTransport(self.br), cfg(self.tmp, container="c1", exec_hook="/x/hook.sh"))
+        self.assertEqual(w.command_argv("/s/005-view.gui"), ["bash", irun.GUI_SH, "--file", "/s/005-view.gui"])
+        self.assertTrue(os.path.exists(irun.GUI_SH))
+
+    def test_gui_command_without_screen_fails_clearly(self):
+        os.environ.pop("DISPLAY", None)
+        self.start()
+        self.put("cmd/001.gui", "key alt+Tab\n")
+        self.wait_for("out/001.json")
+        self.assertNotEqual(self.out("001")["exit"], 0)
+        self.assertIn("no virtual screen", self.txt("001"))
+        self.stop()
+
+    def test_status_reports_gui_and_private_source(self):
+        self.start(gui={"display": ":99", "size": "1600x1000x24"},
+                   private_source={"repo": "o/kit", "commit": "abc", "dir": "/t/kit"})
+        st = self.status()
+        self.assertEqual(st["gui"]["display"], ":99")
+        self.assertEqual(st["private_source"]["repo"], "o/kit")
+        self.stop()
+
+    def test_private_token_hidden(self):
+        self.assertIn("PRIVATE_TOKEN", irun.HIDDEN)
+
+
 class TestResume(Base):
     def test_resume_skips_done_and_old_stop(self):
         os.makedirs(os.path.join(self.br, "out"))
