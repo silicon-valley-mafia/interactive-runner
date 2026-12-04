@@ -37,6 +37,11 @@ once — they run in name order.
   `ssh …@…tmate.io` line is in the job summary and `status.json`; `irun-shell` opens the same shell the
   commands use (inside the container if there is one).
 
+## 3a. Graphical programs
+
+Start with `gui: true` to get a virtual screen; commit `cmd/<name>.gui` files (keys, mouse, Alt+Tab, `run`, …)
+and read the screenshot `files/<name>/screen.png`. Full guide: [GUI.md](GUI.md).
+
 ## 4. Several sessions at once
 
 Each session is its own job and branch, so sessions are independent: give each one a different `session` name
@@ -48,3 +53,29 @@ Limits: GitHub Free allows 20 concurrent jobs per account (all repos); minutes a
 
 Sessions end by themselves (idle 30 min by default, or `session_minutes`). Delete finished `irun/*` branches
 when you no longer need their outputs. The self-test deletes its own branches.
+
+## 6. Private source (licensed kits, e.g. SCL)
+
+A kit that may be used but not redistributed stays in its own **private** repo and is cloned into the session at
+run time, read-only. One-time setup by the kit owner:
+
+1. GitHub → Settings → Developer settings → Fine-grained tokens → Generate: **Repository access** = only the kit
+   repo, **Permissions** → Contents = **Read-only** (nothing else). Pick an expiry you are happy to renew.
+2. In the **private** repo that runs the sessions (the design repo): Settings → Secrets and variables → Actions →
+   New repository secret, e.g. `KIT_PAT` = the token.
+3. In its `.github/workflows/interactive.yml` (from templates/):
+
+```yaml
+    with:
+      private_repo: owner/kit-repo      # private_ref: v1 (optional branch/tag)
+    secrets:
+      private_token: ${{ secrets.KIT_PAT }}
+```
+
+The session then has `$IR_PRIVATE_DIR` (read-only checkout, also mounted read-only into a container at the same
+path) and `$IR_PRIVATE_COMMIT`; `status.json` → `private_source` shows repo + commit. Rules enforced by the runner:
+
+- **Refused unless the repo running the session is private** (outputs are committed to its branch).
+- The token is used for the clone only: not written to `.git/config`, removed from every command's environment,
+  masked in logs.
+- Kit/layout file types are never exported to `files/` (deny-list, PROTOCOL.md). Don't `cat` kit files into output.
