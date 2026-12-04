@@ -25,13 +25,16 @@ The client only writes `cmd/` and `ctl/`, the runner only the rest, so concurren
 - Name: `A-Z a-z 0-9 . _ -`, starts with a letter or digit, ≤ 100 chars. `<name>` = file name without the last
   extension (`001-synth.sh` → `001-synth`). Two files with the same `<name>` → the second gets `out/<name>.dup.json`
   with an `error`; bad names get `out/<sanitized>.rejected.json`.
-- Interpreter by extension: `.sh`/`.bash` → bash, `.py` → python3, `.tcl` → tclsh, `.pl` → perl; anything else
-  is executed directly (needs a `#!` line).
+- Interpreter by extension: `.sh`/`.bash` → bash, `.py` → python3, `.tcl` → tclsh, `.pl` → perl, `.gui` → GUI
+  actions (needs `gui: true`; always on the runner, never through the exec hook; ends with
+  `files/<name>/screen.png` — see GUI.md); anything else is executed directly (needs a `#!` line).
 - Working directory: the session `workdir` (default: the checked-out repo). Files persist between commands.
 - `$IR_ENV` is sourced before **every** command (any type): `echo 'export X=1' >> "$IR_ENV"` keeps `X` for later
   commands. Use POSIX `export NAME=value` lines.
 - Environment: `IR_CMD_NAME`, `IR_CMD_FILE`, `IR_FILES`, `IR_ENV`, `IR_WORKDIR`, `IR_SESSION`, `IR_STATE` and every
-  other `IR_*` setting. The job token (`GH_TOKEN`, `GITHUB_TOKEN`, runtime tokens) is **removed**.
+  other `IR_*` setting. The job token (`GH_TOKEN`, `GITHUB_TOKEN`, runtime tokens) and `PRIVATE_TOKEN` are **removed**.
+  With `gui: true`: `DISPLAY`, `IR_GUI=on`, `IR_GUI_SIZE`, and `irun-gui` on the `PATH`. With `private_repo`:
+  `IR_PRIVATE_DIR` (read-only checkout), `IR_PRIVATE_COMMIT`.
 - A command that was already answered (`out/<name>.json` exists) is never run again — also after a resume.
 
 ## `out/<name>.json`
@@ -68,8 +71,12 @@ runner, `143` (128 + 15) in container mode. Its whole process group is stopped (
  "poll_seconds": 10, "live_output_seconds": 60, "command_timeout_s": 1800,
  "commands": {"done": 3, "running": null, "last": "003-x"},
  "ssh": null, "runner": {"os": "linux", "cpus": 4, "mem_gb": 15.6, "disk_free_gb": 86.8},
- "resources": {"mem_used_peak_gb": 2.4, "disk_free_min_gb": 80.1}, "updated": "…"}
+ "resources": {"mem_used_peak_gb": 2.4, "disk_free_min_gb": 80.1},
+ "gui": {"display": ":99", "size": "1600x1000x24"},
+ "private_source": {"repo": "owner/kit", "commit": "…", "dir": "…"}, "updated": "…"}
 ```
+
+`gui` / `private_source` are `null` when not used.
 
 `resources` = session peaks sampled every ~0.2 s while a command runs (whole machine, so container commands count):
 use it to spot memory pressure early (an out-of-memory kill shows up as exit `-9`/`137`).
