@@ -167,6 +167,7 @@ class Worker:
             "command_timeout_s": self.c["cmd_timeout"],
             "commands": {"done": self.done, "running": self.running, "last": self.last},
             "ssh": self.c.get("ssh"), "runner": self.c.get("runner_info"), "resources": dict(self.res),
+            "gui": self.c.get("gui"), "private_source": self.c.get("private_source"),
             "updated": iso(now()),
         }
         with open(self.p("status.json"), "w") as f:
@@ -244,6 +245,8 @@ class Worker:
         return size, size > cap
 
     def command_argv(self, script):
+        if script.lower().endswith(".gui"):  # GUI actions run on the runner (the screen lives there), never hooked
+            return ["bash", GUI_SH, "--file", script]
         hook = self.c.get("exec_hook")
         if hook:
             return ["bash", hook, script]
@@ -491,7 +494,9 @@ def interpreter(script):
     return {"sh": "bash", "bash": "bash", "py": "python3", "tcl": "tclsh", "pl": "perl"}.get(ext)
 
 
-HIDDEN = ("GH_TOKEN", "GITHUB_TOKEN", "IR_GIT_URL", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+HIDDEN = ("GH_TOKEN", "GITHUB_TOKEN", "IR_GIT_URL", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+          "PRIVATE_TOKEN")
+GUI_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gui.sh")
 
 
 def default_argv(script, env_file, cfg, env=None):
@@ -619,6 +624,10 @@ def config_from_env():
         "run_url": run_url,
         "runner_info": runner_info(),
         "hide_env": list(HIDDEN),
+        "gui": ({"display": os.environ.get("DISPLAY"), "size": os.environ.get("IR_GUI_SIZE")}
+                if os.environ.get("IR_GUI") == "on" else None),
+        "private_source": ({"repo": os.environ.get("IR_PRIVATE_REPO"), "commit": os.environ.get("IR_PRIVATE_COMMIT"),
+                            "dir": os.environ.get("IR_PRIVATE_DIR")} if os.environ.get("IR_PRIVATE_DIR") else None),
     }
 
 
