@@ -14,10 +14,15 @@ Session branch (orphan, control files only):
   files/<name>/...     files the command put in $IR_FILES
   status.json          session state (runner heartbeat)
 """
-import calendar, json, os, re, shutil, signal, subprocess, sys, time
+import calendar, fnmatch, hashlib, json, os, re, shutil, signal, subprocess, sys, time
 
 SCHEMA = 1
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+# Never committed from $IR_FILES: PDK / foundry kit files (licences often forbid redistribution) and layouts.
+# Override with IR_FILES_DENY (comma-separated globs, matched case-insensitively on the file name); "none" = off.
+DEFAULT_DENY = ("*.lib,*.lib.gz,*.lef,*.tlef,*.gds,*.gds2,*.gdsii,*.gds.gz,*.oas,*.oasis,*.mag,*.spice,*.spi,"
+                "*.cdl,*.lyp,*.lyt,*.lydrc,*.lylvs,*.drc,*.lvs,*.rul,*.rules,*.tech,*.tf,*.itf,*.captbl,"
+                "*.rcx,*.nxtgrd,*.tch,*.db,*.odb,*.def,*.def.gz,*.v.gz")
 
 
 def now():
@@ -129,6 +134,20 @@ class Worker:
         self.last = None
         self.running = None
         self.reason = None
+        self.res = {"mem_used_peak_gb": None, "disk_free_min_gb": None}
+        self.sample()
+
+    def sample(self):
+        """Track session peaks: memory in use on the machine (all processes, containers included), lowest free disk."""
+        m = mem_used_gb()
+        if m is not None and (self.res["mem_used_peak_gb"] is None or m > self.res["mem_used_peak_gb"]):
+            self.res["mem_used_peak_gb"] = m
+        try:
+            d = round(shutil.disk_usage(self.c["workdir"]).free / 2**30, 1)
+        except OSError:
+            d = None
+        if d is not None and (self.res["disk_free_min_gb"] is None or d < self.res["disk_free_min_gb"]):
+            self.res["disk_free_min_gb"] = d
 
     def p(self, *parts):
         return os.path.join(self.b, *parts)
@@ -147,7 +166,8 @@ class Worker:
             "poll_seconds": self.c["poll_s"], "live_output_seconds": self.c["live_s"],
             "command_timeout_s": self.c["cmd_timeout"],
             "commands": {"done": self.done, "running": self.running, "last": self.last},
-            "ssh": self.c.get("ssh"), "runner": self.c.get("runner_info"), "updated": iso(now()),
+            "ssh": self.c.get("ssh"), "runner": self.c.get("runner_info"), "resources": dict(self.res),
+            "updated": iso(now()),
         }
         with open(self.p("status.json"), "w") as f:
             json.dump(st, f, indent=1)
@@ -262,8 +282,10 @@ class Worker:
             if proc:
                 next_poll = now() + self.c["poll_s"]
                 next_live = now() + self.c["live_s"] if self.c["live_s"] > 0 else float("inf")
-                while proc.poll() is None:
+                reap = reaper(proc)
+                while reap() is None:
                     time.sleep(0.2)
+                    self.sample()
                     t = now()
                     if t - t0 > self.c["cmd_timeout"] or t >= self.ends_by():
                         timed_out = True
@@ -281,10 +303,14 @@ class Worker:
                         self.tail_to(log_path, self.p("out", stem + ".txt"))
                         self.write_status("running")
                         self.t.push(f"live: {stem} ({int(t - t0)} s)")
-                if proc.poll() is None:
+                if reap() is None:
                     container_kill(self.c, self.state, stem)  # no-op on the host
-                    kill_tree(proc)
+                    kill_tree(proc, reap)
         rc = proc.returncode if proc else 127
+        ru = getattr(proc, "irun_rusage", None)
+        # peak RSS of the command's process tree (largest waited-for process, Linux KB). In container mode the
+        # command runs inside the container, so only status.json resources.mem_used_peak_gb is meaningful.
+        peak = round(ru.ru_maxrss / 1024, 1) if ru and not self.c.get("container") else None
         secs = round(now() - t0, 1)
         size, trunc = self.tail_to(log_path, self.p("out", stem + ".txt"))
         note = f"[timed out after {self.c['cmd_timeout']} s or session end]\n" if timed_out else \
@@ -295,7 +321,7 @@ class Worker:
         files = self.collect_files(stem, files_dir)
         res = {"name": stem, "file": fname, "exit": rc, "seconds": secs, "started": iso(t0), "finished": iso(now()),
                "timed_out": timed_out, "cancelled": cancelled, "output_bytes": size, "output_truncated": trunc,
-               "files": files}
+               "peak_rss_mb": peak, "files": files}
         with open(self.p("out", stem + ".json"), "w") as o:
             json.dump(res, o, indent=1)
         os.remove(log_path)
@@ -320,13 +346,18 @@ class Worker:
                     listed.append({"path": rel, "skipped": "symlink"})
                     continue
                 size = os.path.getsize(full)
+                digest = sha256_file(full)
+                if denied(n, self.c.get("files_deny", DEFAULT_DENY)):
+                    listed.append({"path": rel, "bytes": size, "sha256": digest,
+                                   "skipped": "denied (PDK/foundry or layout file type; see IR_FILES_DENY)"})
+                    continue
                 if size > cap or total + size > total_cap:
-                    listed.append({"path": rel, "bytes": size, "skipped": "too large"})
+                    listed.append({"path": rel, "bytes": size, "sha256": digest, "skipped": "too large"})
                     continue
                 os.makedirs(os.path.dirname(os.path.join(dest, rel)), exist_ok=True)
                 shutil.copyfile(full, os.path.join(dest, rel))
                 total += size
-                listed.append({"path": rel, "bytes": size})
+                listed.append({"path": rel, "bytes": size, "sha256": digest})
         return listed
 
     def check_busy(self):
@@ -370,6 +401,7 @@ class Worker:
             if self.c["idle_minutes"] > 0 and t >= self.last_activity + self.c["idle_minutes"] * 60:
                 self.reason = f"idle for {self.c['idle_minutes']} min"
                 break
+            self.sample()
             self.t.pull()
             if self.controls() == "stop":
                 self.reason = "STOP"
@@ -393,19 +425,64 @@ class Worker:
         return self.reason
 
 
-def kill_tree(proc):
+def reaper(proc):
+    """Non-blocking reap via wait4 so the command's resource usage (peak RSS) is kept on proc.irun_rusage."""
+    def reap():
+        if proc.returncode is not None:
+            return proc.returncode
+        try:
+            pid, status, ru = os.wait4(proc.pid, os.WNOHANG)
+        except ChildProcessError:
+            proc.returncode = proc.returncode if proc.returncode is not None else -1
+            return proc.returncode
+        if pid == 0:
+            return None
+        proc.returncode = os.waitstatus_to_exitcode(status)
+        proc.irun_rusage = ru
+        return proc.returncode
+    return reap
+
+
+def kill_tree(proc, reap=None):
+    reap = reap or proc.poll
     try:
         os.killpg(proc.pid, signal.SIGTERM)
     except ProcessLookupError:
-        return
-    try:
-        proc.wait(10)
-    except subprocess.TimeoutExpired:
+        pass  # group already gone; still reap below
+    end = now() + 10
+    while reap() is None and now() < end:
+        time.sleep(0.1)
+    if reap() is None:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        proc.wait()
+        while reap() is None:
+            time.sleep(0.05)
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def denied(name, patterns):
+    if not patterns or patterns.strip().lower() == "none":
+        return False
+    low = name.lower()
+    return any(fnmatch.fnmatch(low, p.strip().lower()) for p in patterns.split(",") if p.strip())
+
+
+def mem_used_gb():
+    try:
+        with open("/proc/meminfo") as f:
+            kv = {l.split(":")[0]: int(l.split()[1]) for l in f if l.split()[1:2] and l.split()[1].isdigit()}
+        return round((kv["MemTotal"] - kv["MemAvailable"]) / 1048576, 2)
+    except Exception:
+        return None
 
 
 def interpreter(script):
@@ -423,10 +500,10 @@ def default_argv(script, env_file, cfg, env=None):
     interp = interpreter(script)
     if interp == "bash":
         argv = ["bash", "-c", '. "$1"; . "$2"', "irun", env_file, script]
-    elif interp:
-        argv = [interp, script]
+    elif interp:  # every command type gets the $IR_ENV values (POSIX sh sources the file, then execs)
+        argv = ["sh", "-c", '. "$1"; shift; exec "$@"', "irun", env_file, interp, script]
     else:
-        argv = [script]
+        argv = ["sh", "-c", '. "$1"; shift; exec "$@"', "irun", env_file, script]
     c = cfg.get("container")
     if c:
         cli = cfg.get("container_cli") or "docker"
@@ -532,6 +609,7 @@ def config_from_env():
         "out_max_kb": env_int("IR_OUT_MAX_KB", 1024),
         "file_max_kb": env_int("IR_FILE_MAX_KB", 5120),
         "files_total_mb": env_int("IR_FILES_TOTAL_MB", 25),
+        "files_deny": os.environ.get("IR_FILES_DENY") or DEFAULT_DENY,
         "exec_hook": os.environ.get("IR_EXEC_HOOK") or None,
         "container": os.environ.get("IR_CONTAINER") or None,
         "container_cli": os.environ.get("IR_CONTAINER_CLI") or None,
