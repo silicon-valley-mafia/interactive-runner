@@ -43,7 +43,8 @@ The client only writes `cmd/` and `ctl/`, the runner only the rest, so concurren
 ```
 
 Rejected files: `{"name", "file", "exit": null, "error", "finished"}`.
-A timed-out or cancelled command has the kill signal's exit code (e.g. `-15`) and `"timed_out"`/`"cancelled": true`.
+A timed-out or cancelled command has `"timed_out"`/`"cancelled": true` and the kill signal's exit code: `-15` on the
+runner, `143` (128 + 15) in container mode. Its whole process group is stopped (also inside the container).
 
 ## `status.json`
 
