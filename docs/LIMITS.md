@@ -4,8 +4,10 @@
 
 | repo | CPU | RAM | free disk | minutes |
 |---|---|---|---|---|
-| public | 4 | 16 GB | ~14 GB (more after cleanup) | free |
-| private (GitHub Free) | 2 | 8 GB | ~14 GB | 2,000 / month, shared by all private repos |
+| public | 4 | 16 GB | **~87 GB** (measured 2026-12-04: 145 GB disk, 58 GB used) | free |
+| private (GitHub Free) | 2 | 8 GB | not measured yet (GitHub documents 14 GB SSD) | 2,000 / month, shared by all private repos |
+
+Read the real values of a session from `status.json` → `runner` (cpus, mem_gb, disk_free_gb).
 
 - One job (= one session) lasts at most **6 h** (`timeout_minutes` default 350; the worker stops 10 min earlier).
 - Up to 20 concurrent jobs per account on GitHub Free.
