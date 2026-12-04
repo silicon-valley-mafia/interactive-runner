@@ -1,5 +1,5 @@
 """Unit tests for worker/irun.py (no git needed: LocalTransport). Run: python3 -m unittest discover tests"""
-import json, os, shutil, sys, tempfile, threading, time, unittest
+import hashlib, json, os, shutil, sys, tempfile, threading, time, unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "worker"))
 import irun  # noqa: E402
@@ -304,6 +304,27 @@ class TestReviewFeatures(Base):
         self.assertNotIn("skipped", files["metrics.csv"])
         self.assertTrue(os.path.exists(os.path.join(self.br, "files", "001", "metrics.csv")))
         self.stop()
+
+    def test_copies_of_private_source_files_are_never_committed(self):
+        kit = hashlib.sha256(b"cell model\n").hexdigest()
+        self.start(private_hashes=frozenset({kit}))
+        self.put("cmd/001.sh", 'cd "$IR_FILES"; echo "cell model" > renamed.v; echo "my design" > top.v\n')
+        self.wait_for("out/001.json")
+        files = {f["path"]: f for f in self.out("001")["files"]}
+        self.assertIn("private-source", files["renamed.v"]["skipped"])
+        self.assertEqual(files["renamed.v"]["sha256"], kit)
+        self.assertFalse(os.path.exists(os.path.join(self.br, "files", "001", "renamed.v")))
+        self.assertNotIn("skipped", files["top.v"])
+        self.stop()
+
+    def test_load_hashes(self):
+        p = os.path.join(self.tmp, "kit.sha256")
+        with open(p, "w") as f:
+            f.write("ABC123  ./a.lib\n\ndef456\n")
+        self.assertEqual(irun.load_hashes(p), frozenset({"abc123", "def456"}))
+        self.assertEqual(irun.load_hashes(os.path.join(self.tmp, "missing")), frozenset())
+        self.assertEqual(irun.load_hashes(None), frozenset())
+        self.assertTrue(irun.denied("model.SP", irun.DEFAULT_DENY))
 
     def test_deny_list_can_be_changed(self):
         self.start(files_deny="*.csv")
