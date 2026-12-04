@@ -72,8 +72,8 @@ class Client:
             if os.path.exists(p):
                 with open(p) as f:
                     res = json.load(f)
-                with open(self.path(f"out/{name}.txt")) as f:
-                    txt = f.read()
+                tp = self.path(f"out/{name}.txt")
+                txt = open(tp).read() if os.path.exists(tp) else ""  # rejected commands have no .txt
                 print(f"--- {name}: {json.dumps(res)[:300]}\n{txt[-600:]}")
                 return res, txt
             time.sleep(3)
@@ -124,6 +124,10 @@ def common(c):
     c.put({"ctl/cancel-007-long": ""}, "cancel 007")
     r, t = c.wait_out("007-long")
     check(r["cancelled"] and r["seconds"] < 39, "cancel a running command")
+    time.sleep(6)
+    r, t = c.run("007b-after-cancel.sh", "ps -eo args 2>/dev/null | grep -c '[t]ick-' || "
+                 "grep -l 'seq 1 40' /proc/[0-9]*/cmdline 2>/dev/null | wc -l\n")
+    check(t.strip().splitlines()[-1].strip() == "0", "cancelled command is really gone (no leftover process)")
     c.put({"ctl/extend-a": "5"}, "extend")
     r, t = c.run("008-py.py", "import sys, os; print('py', sys.version_info[:2], os.getcwd())\n")
     check(r["exit"] == 0 and "py (3," in t, "python command")
