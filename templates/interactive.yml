@@ -16,6 +16,10 @@ on:
         default: "60"
       idle_minutes:
         default: "30"
+      gui:
+        description: "Virtual screen: screenshots, keys, mouse (cmd/<name>.gui)"
+        type: boolean
+        default: false
       ssh:
         description: "Also SSH for you (needs an SSH key on your GitHub account)"
         type: boolean
@@ -32,7 +36,11 @@ jobs:
       image: ${{ inputs.image }}
       session_minutes: ${{ fromJSON(inputs.session_minutes) }}
       idle_minutes: ${{ fromJSON(inputs.idle_minutes) }}
+      gui: ${{ inputs.gui }}
       ssh: ${{ inputs.ssh }}
-      # profile: <name>          # built-in profile (interactive-runner/profiles)
+      # profile: <name>          # built-in tool profile (interactive-runner/profiles)
       # setup: tools/setup.sh    # your own setup script in this repo
       # exec_hook: tools/exec.sh # your own command wrapper in this repo
+      # private_repo: owner/kit-repo   # licensed PDK etc.: cloned read-only; only allowed if THIS repo is private
+    # secrets:
+    #   private_token: ${{ secrets.KIT_PAT }}   # fine-grained PAT, Contents: Read-only on private_repo

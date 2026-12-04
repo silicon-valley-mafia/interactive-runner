@@ -73,6 +73,22 @@ on:
       output_max_kb:
         type: number
         default: 1024
+      gui:
+        description: "Virtual screen (Xvfb + openbox): screenshots, keys, mouse, Alt+Tab via cmd/<name>.gui or irun-gui"
+        type: boolean
+        default: false
+      gui_size:
+        description: "Virtual screen size WIDTHxHEIGHTxDEPTH"
+        type: string
+        default: "1600x1000x24"
+      private_repo:
+        description: "PRIVATE source to clone read-only (owner/name, e.g. a licensed PDK kit); needs secret private_token; only allowed when the calling repo is private"
+        type: string
+        default: ""
+      private_ref:
+        description: "Branch or tag of private_repo (empty = default branch)"
+        type: string
+        default: ""
       ssh:
         description: "tmate SSH for the person who started the run (needs an SSH key on their GitHub account)"
         type: boolean
@@ -95,6 +111,10 @@ on:
         description: "Ref of silicon-valley-mafia/interactive-runner to use"
         type: string
         default: main
+    secrets:
+      private_token:
+        description: "Fine-grained PAT with Contents: Read-only on private_repo"
+        required: false
     outputs:
       session:
         value: ${{ jobs.session.outputs.session }}
@@ -170,6 +190,17 @@ jobs:
             echo "IR_STATE=$RUNNER_TEMP/irun-state"; echo "IR_BRANCH_DIR=$RUNNER_TEMP/irun-branch"; } >> "$GITHUB_ENV"
           { echo "session=$s"; echo "branch=$PREFIX$s"; } >> "$GITHUB_OUTPUT"
 
+      - name: Private source ${{ inputs.private_repo }}
+        if: inputs.private_repo != ''
+        env:
+          IR_PRIVATE_REPO: ${{ inputs.private_repo }}
+          IR_PRIVATE_REF: ${{ inputs.private_ref }}
+          PRIVATE_TOKEN: ${{ secrets.private_token }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash "$IR_HOME/worker/ir.sh" private
+          { echo "IR_PRIVATE_REPO=$IR_PRIVATE_REPO"; } >> "$GITHUB_ENV"
+
       - name: Profile ${{ inputs.profile }}
         if: inputs.profile != ''
         run: bash "$IR_HOME/worker/ir.sh" profile "$IR_PROFILE"
@@ -189,6 +220,12 @@ jobs:
         run: |
           test -f "$HOOK" || { echo "::error::exec_hook not found: $HOOK"; exit 1; }
           echo "IR_EXEC_HOOK=$(realpath "$HOOK")" >> "$GITHUB_ENV"
+
+      - name: Virtual screen
+        if: inputs.gui
+        env:
+          IR_GUI_SIZE: ${{ inputs.gui_size }}
+        run: bash "$IR_HOME/worker/ir.sh" gui
 
       - name: Container
         run: bash "$IR_HOME/worker/ir.sh" container

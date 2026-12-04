@@ -30,6 +30,7 @@ jobs:
       session: st-host-${{ github.run_id }}-${{ github.run_attempt }}
       profile: example
       setup: tests/hooks/setup.sh
+      gui: true
       session_minutes: 20
       idle_minutes: 6
       command_timeout_s: 20
@@ -58,6 +59,7 @@ jobs:
     with:
       session: st-ctr-${{ github.run_id }}-${{ github.run_attempt }}
       image: python:3.12-slim
+      gui: true
       session_minutes: 20
       idle_minutes: 6
       command_timeout_s: 20
@@ -78,8 +80,43 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -u tests/driver.py --suite container --branch irun/st-ctr-${{ github.run_id }}-${{ github.run_attempt }}
 
+  private-source:
+    needs: unit
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      IR_HOME: ${{ github.workspace }}
+      IR_PRIVATE_REPO: ${{ github.repository }}
+      PRIVATE_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Refused when the calling repo is public
+        run: |
+          set +e
+          out=$(bash worker/ir.sh private 2>&1); rc=$?
+          echo "$out"
+          test "$rc" -ne 0 || { echo "FAIL: not refused"; exit 1; }
+          echo "$out" | grep -q "refused: .* is not a private repo" || { echo "FAIL: wrong message"; exit 1; }
+          if [ -d "$RUNNER_TEMP/irun-private/src" ]; then echo "FAIL: cloned anyway"; exit 1; fi
+          echo "PASS refused in a public repo"
+      - name: Cloned read-only and token-free when the repo is private (gh faked)
+        env:
+          IR_PRIVATE_BASE: ${{ runner.temp }}/pt
+        run: |
+          mkdir -p /tmp/fakebin && printf '#!/bin/sh\necho true\n' > /tmp/fakebin/gh && chmod +x /tmp/fakebin/gh
+          PATH=/tmp/fakebin:$PATH bash worker/ir.sh private
+          d="$RUNNER_TEMP/pt/src"
+          test -f "$d/worker/irun.py" || { echo "FAIL: not cloned"; exit 1; }
+          if touch "$d/x" 2>/dev/null; then echo "FAIL: writable"; exit 1; fi
+          if grep -qiE "extraheader|x-access-token|authorization" "$d/.git/config"; then echo "FAIL: token stored"; exit 1; fi
+          grep -q "^IR_PRIVATE_COMMIT=[0-9a-f]\{40\}$" "$GITHUB_ENV" || { echo "FAIL: no commit exported"; exit 1; }
+          echo "PASS private clone"
+
   check:
-    needs: [host, host-client, container, container-client]
+    needs: [host, host-client, container, container-client, private-source]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -91,6 +128,7 @@ jobs:
           test "${{ needs.host-client.result }}" = success
           test "${{ needs.container.result }}" = success
           test "${{ needs.container-client.result }}" = success
+          test "${{ needs.private-source.result }}" = success
           test "${{ needs.host.outputs.reason }}" = STOP
           test "${{ needs.container.outputs.reason }}" = STOP
       - name: Delete the test session branches

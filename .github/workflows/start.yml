@@ -18,6 +18,10 @@ on:
         default: "60"
       idle_minutes:
         default: "30"
+      gui:
+        description: "Virtual screen (screenshots, keys, mouse)"
+        type: boolean
+        default: false
       ssh:
         type: boolean
         default: false
@@ -34,5 +38,6 @@ jobs:
       image: ${{ inputs.image }}
       session_minutes: ${{ fromJSON(inputs.session_minutes) }}
       idle_minutes: ${{ fromJSON(inputs.idle_minutes) }}
+      gui: ${{ inputs.gui }}
       ssh: ${{ inputs.ssh }}
       tools_ref: ${{ github.sha }}
