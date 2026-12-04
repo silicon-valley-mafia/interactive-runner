@@ -25,14 +25,16 @@ do_container() {
   [ -n "${IR_IMAGE:-}" ] || { echo "no image: commands run on the runner itself"; return 0; }
   local name="irun-${IR_SESSION:-x}"
   local cli="${IR_CONTAINER_CLI:-docker}"
-  local ws="${GITHUB_WORKSPACE:-$PWD}" tmp="${RUNNER_TEMP:-/tmp}"
+  local ws="${GITHUB_WORKSPACE:-$PWD}" st="${IR_STATE:?IR_STATE not set}"
   local user_args=()
   if [ -n "${IR_CONTAINER_USER:-}" ]; then user_args=(--user "$IR_CONTAINER_USER"); fi
   echo "pulling $IR_IMAGE"
   "$cli" pull -q "$IR_IMAGE"
-  # same paths inside and out: the workspace, the runner temp dir (session state, $IR_FILES, $IR_ENV)
+  # same paths inside and out: the workspace + the session state dir ($IR_FILES, $IR_ENV, command copies).
+  # NOT all of RUNNER_TEMP: the worker's branch checkout (with the job token in its git config) stays outside.
+  mkdir -p "$st"
   # shellcheck disable=SC2086
-  "$cli" run -d --name "$name" "${user_args[@]}" -v "$ws:$ws" -v "$tmp:$tmp" -w "$ws" \
+  "$cli" run -d --name "$name" "${user_args[@]}" -v "$ws:$ws" -v "$st:$st" -w "$ws" \
     ${IR_CONTAINER_OPTIONS:-} --entrypoint "" "$IR_IMAGE" sleep infinity >/dev/null
   "$cli" exec "$name" sh -c 'command -v bash >/dev/null' || echo "::warning::image has no bash: use .py or shebang commands"
   genv IR_CONTAINER "$name"
