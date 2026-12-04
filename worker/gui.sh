@@ -10,7 +10,7 @@
 #   key <keys...>              e.g. key alt+Tab | key ctrl+s | key Return     type <text>       type text
 #   click X Y [button] [n]     move + click (1 left, 2 middle, 3 right)       dclick X Y / rclick X Y
 #   move X Y | drag X1 Y1 X2 Y2 | scroll up|down [n] | mouse (print position)
-#   windows (list) | focus <title part> | active (print active window title) | waitfor <title part> | wait <s>
+#   windows (list) | focus <title|class> | active (print active window title) | waitfor <title|class> | wait <s>
 set -uo pipefail
 set -f   # no glob expansion of action arguments
 : "${DISPLAY:?no virtual screen - start the session with gui: true}"
@@ -30,6 +30,10 @@ shot() {
   echo "screenshot: $f ($(stat -c %s "$f") bytes, $(xdotool getdisplaygeometry | tr ' ' x) screen)"
 }
 
+findwin() {  # first visible window whose title, else class, contains $1 (programs often retitle their windows)
+  { xdotool search --onlyvisible --name "$1" || xdotool search --onlyvisible --class "$1"; } 2>/dev/null | head -1
+}
+
 act() {
   local a="$1"; shift
   case "$a" in
@@ -45,13 +49,13 @@ act() {
     mouse) xdotool getmouselocation ;;
     windows) wmctrl -lG 2>/dev/null || xdotool search --onlyvisible --name . getwindowname %@ ;;
     focus)
-      local w; w=$(xdotool search --onlyvisible --name "$*" | head -1)
-      [ -n "$w" ] || { echo "no window matching: $*"; return 1; }
+      local w; w=$(findwin "$*")
+      [ -n "$w" ] || { echo "no window matching: $* (title or class; see: windows)"; return 1; }
       xdotool windowactivate --sync "$w" ;;
     active) xdotool getactivewindow getwindowname ;;
     waitfor)
       local i=0
-      until xdotool search --onlyvisible --name "$*" >/dev/null 2>&1; do
+      until [ -n "$(findwin "$*")" ]; do
         sleep 1; i=$((i + 1)); [ $i -ge "${IR_GUI_WAIT_S:-60}" ] && { echo "timeout waiting for window: $*"; return 1; }
       done ;;
     wait) sleep "${1:-1}" ;;
@@ -70,8 +74,10 @@ if [ "${1:-}" = "--file" ]; then
     case "$line" in \#* | [[:space:]]\#*) continue ;; esac
     echo "> $line"
     read -r a rest <<<"$line"
-    # shellcheck disable=SC2086
-    act "$a" $rest || { rc=$?; echo "action failed (exit $rc): $line"; break; }
+    case "$a" in
+      run|type|focus|waitfor) act "$a" "$rest" ;;   # the rest of the line verbatim (spaces, quotes)
+      *) act "$a" $rest ;;                          # shellcheck disable=SC2086
+    esac || { rc=$?; echo "action failed (exit $rc): $line"; break; }
     sleep "${IR_GUI_STEP_DELAY:-0.3}"
   done <"$file"
   [ "$autoshot" = 1 ] && { shot "${IR_FILES:-.}/screen.png" "${IR_GUI_SHOT_SCALE:-}" || rc=${rc:-1}; }
