@@ -71,6 +71,19 @@ def read_sta(run):
     return out
 
 
+def synth_cells(run):
+    """Cell count from the newest yosys stat report (last 'Number of cells' = the top / whole design)."""
+    files = glob.glob(os.path.join(run, "reports", "synthesis", "*stat*.rpt"))
+    if not files:
+        return None
+    n = None
+    for line in open(max(files, key=lambda p: (idx(p), os.path.getmtime(p))), errors="replace"):
+        m = re.search(r"Number of cells:\s+(\d+)", line)
+        if m:
+            n = int(m.group(1))
+    return n
+
+
 def kdrc_rules(path):
     root = ET.parse(path).getroot()
     desc = {}
@@ -114,15 +127,20 @@ def artifacts(run):
 
 
 def main(run, out_json):
-    row = read_csv(run)
+    stages = [l.strip() for l in open(os.path.join(run, "ol-stages.txt"))] if os.path.exists(
+        os.path.join(run, "ol-stages.txt")) else []
+    # OpenLane's own metrics.csv is only meaningful after the report stage (before it, OpenLane marks the run
+    # "flow_exceptional_failure"); mid-run numbers come from the STA and synthesis reports instead
+    row = read_csv(run) if "report" in stages else {}
     summary = {}
+    if not row:
+        summary["status"] = "in progress" if stages else "not started"
+        summary["cells (synth)"] = synth_cells(run)
     for col, label in KEYS:
         if col in row:
             summary[label] = num(row[col])
     sta = read_sta(run)
     kd = read_kdrc(run)
-    stages = [l.strip() for l in open(os.path.join(run, "ol-stages.txt"))] if os.path.exists(
-        os.path.join(run, "ol-stages.txt")) else []
     res = {"run": os.path.basename(run), "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "stages_done": stages, "summary": summary, "sta": sta, "kdrc": kd, "artifacts": artifacts(run),
            "metrics_csv": row}
