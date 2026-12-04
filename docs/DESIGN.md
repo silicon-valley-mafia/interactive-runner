@@ -42,6 +42,8 @@ OpenLane-only session loop in `openlane-actions` (scripts/ol.sh `session`), whic
 | D19 | `.gui` files run on the runner, never through the exec hook or container | the screen lives on the runner; a profile hook (e.g. OpenLane container) must not swallow GUI actions |
 | D20 | `focus`/`waitfor` match title, then class | found live: the runner's bash prompt retitles xterm, so title-only matching timed out |
 | D21 | private source: clone with a one-time auth header, read-only, refused unless the calling repo is private | Deepesh 2026-12-04: SCL lives in a private repo + PAT; licence forbids redistribution, and session outputs are committed |
+| D22 | sha256 of every kit file at clone time; identical exports refused under any name; `*.sp` added to the deny-list | Coach 2026-12-04: extension deny-lists miss e.g. Verilog cell models (`.v` can't be denied — designs use it too). Rejected: refusing commands that read kit files (OpenLane must read them) |
+| D23 | each screenshot prints a caption (size, screen, active window) | Coach: it can't view PNGs yet; base64 re-typed through a chat corrupts silently |
 
 ## Tests
 
