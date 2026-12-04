@@ -94,6 +94,7 @@ jobs:
           test "${{ needs.host.outputs.reason }}" = STOP
           test "${{ needs.container.outputs.reason }}" = STOP
       - name: Delete the test session branches
+        if: always()   # also after a failed check, or they pile up
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
