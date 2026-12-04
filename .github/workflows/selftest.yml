@@ -113,7 +113,11 @@ jobs:
           if touch "$d/x" 2>/dev/null; then echo "FAIL: writable"; exit 1; fi
           if grep -qiE "extraheader|x-access-token|authorization" "$d/.git/config"; then echo "FAIL: token stored"; exit 1; fi
           grep -q "^IR_PRIVATE_COMMIT=[0-9a-f]\{40\}$" "$GITHUB_ENV" || { echo "FAIL: no commit exported"; exit 1; }
-          echo "PASS private clone"
+          h="$RUNNER_TEMP/pt/kit.sha256"
+          grep -q "^IR_PRIVATE_HASHES=$h$" "$GITHUB_ENV" || { echo "FAIL: hash list not exported"; exit 1; }
+          grep -qx "$(sha256sum "$d/worker/irun.py" | cut -c1-64)" "$h" || { echo "FAIL: kit file not hashed"; exit 1; }
+          if grep -q "$(git -C "$d" rev-parse HEAD:worker/irun.py)" "$h"; then echo "FAIL: git ids instead of sha256"; exit 1; fi
+          echo "PASS private clone ($(wc -l < "$h") kit hashes)"
 
   check:
     needs: [host, host-client, container, container-client, private-source]
