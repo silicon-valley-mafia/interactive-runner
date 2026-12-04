@@ -51,11 +51,18 @@ def idx(path):
 
 
 def read_sta(run):
-    """Newest single-corner STA summary: setup / hold worst slack, wns, tns."""
-    files = glob.glob(os.path.join(run, "reports", "*", "*sta.summary.rpt"))
-    if not files:
-        return {}
-    f = max(files, key=lambda p: (idx(p), os.path.getmtime(p)))
+    """Newest STA summary: setup / hold worst slack, wns, tns. OpenLane writes reports/*/<n>-*sta.summary.rpt only
+    in its final report (and at signoff); mid-run the same summary block is in the STA log logs/*/<n>-*sta*.log."""
+    files = glob.glob(os.path.join(run, "reports", "*", "*sta.summary.rpt")) + \
+        glob.glob(os.path.join(run, "logs", "*", "*sta*.log"))
+    for f in sorted(files, key=lambda p: (idx(p), p.endswith(".rpt"), os.path.getmtime(p)), reverse=True):
+        out = parse_sta(f, run)
+        if "setup_worst_slack_ns" in out:
+            return out
+    return {}
+
+
+def parse_sta(f, run):
     out, mode = {"report": os.path.relpath(f, run)}, None
     for line in open(f, errors="replace"):
         line = line.strip()
