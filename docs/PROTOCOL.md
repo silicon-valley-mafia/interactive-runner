@@ -28,7 +28,8 @@ The client only writes `cmd/` and `ctl/`, the runner only the rest, so concurren
 - Interpreter by extension: `.sh`/`.bash` → bash, `.py` → python3, `.tcl` → tclsh, `.pl` → perl; anything else
   is executed directly (needs a `#!` line).
 - Working directory: the session `workdir` (default: the checked-out repo). Files persist between commands.
-- `.sh` commands first source `$IR_ENV`: `echo 'export X=1' >> "$IR_ENV"` keeps `X` for later commands.
+- `$IR_ENV` is sourced before **every** command (any type): `echo 'export X=1' >> "$IR_ENV"` keeps `X` for later
+  commands. Use POSIX `export NAME=value` lines.
 - Environment: `IR_CMD_NAME`, `IR_CMD_FILE`, `IR_FILES`, `IR_ENV`, `IR_WORKDIR`, `IR_SESSION`, `IR_STATE` and every
   other `IR_*` setting. The job token (`GH_TOKEN`, `GITHUB_TOKEN`, runtime tokens) is **removed**.
 - A command that was already answered (`out/<name>.json` exists) is never run again — also after a resume.
