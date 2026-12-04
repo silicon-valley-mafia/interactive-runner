@@ -20,7 +20,7 @@ SCHEMA = 1
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 # Never committed from $IR_FILES: PDK / foundry kit files (licences often forbid redistribution) and layouts.
 # Override with IR_FILES_DENY (comma-separated globs, matched case-insensitively on the file name); "none" = off.
-DEFAULT_DENY = ("*.lib,*.lib.gz,*.lef,*.tlef,*.gds,*.gds2,*.gdsii,*.gds.gz,*.oas,*.oasis,*.mag,*.spice,*.spi,"
+DEFAULT_DENY = ("*.lib,*.lib.gz,*.lef,*.tlef,*.gds,*.gds2,*.gdsii,*.gds.gz,*.oas,*.oasis,*.mag,*.spice,*.spi,*.sp,"
                 "*.cdl,*.lyp,*.lyt,*.lydrc,*.lylvs,*.drc,*.lvs,*.rul,*.rules,*.tech,*.tf,*.itf,*.captbl,"
                 "*.rcx,*.nxtgrd,*.tch,*.db,*.odb,*.def,*.def.gz,*.v.gz")
 
@@ -354,6 +354,10 @@ class Worker:
                     listed.append({"path": rel, "bytes": size, "sha256": digest,
                                    "skipped": "denied (PDK/foundry or layout file type; see IR_FILES_DENY)"})
                     continue
+                if digest in self.c.get("private_hashes", ()):  # a copy of a kit file, whatever its name
+                    listed.append({"path": rel, "bytes": size, "sha256": digest,
+                                   "skipped": "denied (identical to a private-source file)"})
+                    continue
                 if size > cap or total + size > total_cap:
                     listed.append({"path": rel, "bytes": size, "sha256": digest, "skipped": "too large"})
                     continue
@@ -477,6 +481,14 @@ def denied(name, patterns):
         return False
     low = name.lower()
     return any(fnmatch.fnmatch(low, p.strip().lower()) for p in patterns.split(",") if p.strip())
+
+
+def load_hashes(path):
+    """sha256 list of the private source (written by ir.sh private): identical files are never exported."""
+    if not path or not os.path.exists(path):
+        return frozenset()
+    with open(path) as f:
+        return frozenset(line.split()[0].lower() for line in f if line.strip())
 
 
 def mem_used_gb():
@@ -628,6 +640,7 @@ def config_from_env():
                 if os.environ.get("IR_GUI") == "on" else None),
         "private_source": ({"repo": os.environ.get("IR_PRIVATE_REPO"), "commit": os.environ.get("IR_PRIVATE_COMMIT"),
                             "dir": os.environ.get("IR_PRIVATE_DIR")} if os.environ.get("IR_PRIVATE_DIR") else None),
+        "private_hashes": load_hashes(os.environ.get("IR_PRIVATE_HASHES")),
     }
 
 
