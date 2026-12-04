@@ -1,0 +1,229 @@
+# Interactive runner: a GitHub-hosted runner that stays up and runs commands committed to a session branch.
+# Generic; tools are added with a profile (profiles/<name>/) or the caller's own setup / exec hook.
+# Docs: https://github.com/silicon-valley-mafia/interactive-runner/tree/main/docs
+#
+#   jobs:
+#     session:
+#       uses: silicon-valley-mafia/interactive-runner/.github/workflows/session.yml@main
+#       with:
+#         session: debug-1          # branch irun/debug-1
+#
+# The caller sets `permissions: contents: write` (the runner commits outputs to the session branch).
+name: Interactive runner session
+
+on:
+  workflow_call:
+    inputs:
+      session:
+        description: "Session name (branch <branch_prefix><session>). Empty = <run id>-<attempt>"
+        type: string
+        default: ""
+      branch_prefix:
+        type: string
+        default: "irun/"
+      checkout:
+        description: "Check out the caller repo first (commands then see its files)"
+        type: boolean
+        default: true
+      workdir:
+        description: "Working directory of commands, relative to the caller checkout"
+        type: string
+        default: "."
+      profile:
+        description: "Built-in profile folder in interactive-runner/profiles (empty = none)"
+        type: string
+        default: ""
+      setup:
+        description: "Caller script (path in the caller repo) run on the runner before the session"
+        type: string
+        default: ""
+      exec_hook:
+        description: "Caller script that runs each command: bash <hook> <command file> (overrides the profile's)"
+        type: string
+        default: ""
+      image:
+        description: "Run commands in this container image (one long-lived container). Empty = on the runner"
+        type: string
+        default: ""
+      container_options:
+        description: "Extra container run options, e.g. -e X=1 -v /opt:/opt"
+        type: string
+        default: ""
+      container_user:
+        description: "Container user (empty = image default; e.g. 1001:118 to keep files owned by the runner user)"
+        type: string
+        default: ""
+      session_minutes:
+        type: number
+        default: 60
+      idle_minutes:
+        description: "End after this many minutes without commands (0 = never)"
+        type: number
+        default: 30
+      command_timeout_s:
+        type: number
+        default: 1800
+      poll_seconds:
+        type: number
+        default: 10
+      live_output_seconds:
+        description: "Publish partial output of a running command this often (0 = only at the end)"
+        type: number
+        default: 60
+      output_max_kb:
+        type: number
+        default: 1024
+      ssh:
+        description: "tmate SSH for the person who started the run (needs an SSH key on their GitHub account)"
+        type: boolean
+        default: false
+      artifact_paths:
+        description: "Paths (relative to the caller checkout) uploaded as an artifact when the session ends"
+        type: string
+        default: ""
+      artifact_retention_days:
+        type: number
+        default: 7
+      timeout_minutes:
+        description: "Job limit; GitHub's maximum is 360"
+        type: number
+        default: 350
+      runs_on:
+        type: string
+        default: ubuntu-latest
+      tools_ref:
+        description: "Ref of silicon-valley-mafia/interactive-runner to use"
+        type: string
+        default: main
+    outputs:
+      session:
+        value: ${{ jobs.session.outputs.session }}
+      branch:
+        value: ${{ jobs.session.outputs.branch }}
+      reason:
+        description: "Why the session ended: STOP / time limit / idle for N min"
+        value: ${{ jobs.session.outputs.reason }}
+
+jobs:
+  session:
+    name: session ${{ inputs.session || 'auto' }}
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    outputs:
+      session: ${{ steps.name.outputs.session }}
+      branch: ${{ steps.name.outputs.branch }}
+      reason: ${{ steps.worker.outputs.reason }}
+    env:
+      IR_HOME: ${{ github.workspace }}/.irun
+    steps:
+      - name: Check out the caller repo
+        if: inputs.checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # no job token in .git/config where commands could read it
+
+      - name: Interactive runner tools
+        uses: actions/checkout@v4
+        with:
+          repository: silicon-valley-mafia/interactive-runner
+          ref: ${{ inputs.tools_ref }}
+          path: .irun
+          persist-credentials: false
+
+      - name: Session settings
+        id: name
+        env:
+          WANT: ${{ inputs.session }}
+          PREFIX: ${{ inputs.branch_prefix }}
+          WD: ${{ inputs.workdir }}
+          TM: ${{ inputs.timeout_minutes }}
+          # written to $GITHUB_ENV (not job env) so profile / setup scripts can override them the same way
+          IR_IMAGE: ${{ inputs.image }}
+          IR_CONTAINER_OPTIONS: ${{ inputs.container_options }}
+          IR_CONTAINER_USER: ${{ inputs.container_user }}
+          IR_PROFILE: ${{ inputs.profile }}
+          IR_SESSION_MINUTES: ${{ inputs.session_minutes }}
+          IR_IDLE_MINUTES: ${{ inputs.idle_minutes }}
+          IR_CMD_TIMEOUT: ${{ inputs.command_timeout_s }}
+          IR_POLL_S: ${{ inputs.poll_seconds }}
+          IR_LIVE_S: ${{ inputs.live_output_seconds }}
+          IR_OUT_MAX_KB: ${{ inputs.output_max_kb }}
+        run: |
+          for k in IR_IMAGE IR_CONTAINER_OPTIONS IR_CONTAINER_USER IR_PROFILE IR_SESSION_MINUTES IR_IDLE_MINUTES \
+                   IR_CMD_TIMEOUT IR_POLL_S IR_LIVE_S IR_OUT_MAX_KB; do
+            v="${!k}"
+            case "$v" in *$'\n'*|*$'\r'*) echo "::error::$k must be one line"; exit 1;; esac
+            echo "$k=$v" >> "$GITHUB_ENV"
+          done
+          s="${WANT:-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}}"
+          case "$s" in [A-Za-z0-9]*) ;; *) echo "::error::session must start with a letter or digit"; exit 1;; esac
+          case "$s" in *[!A-Za-z0-9._-]*) echo "::error::session may only use A-Z a-z 0-9 . _ -"; exit 1;; esac
+          case "$PREFIX" in *[!A-Za-z0-9._/-]*) echo "::error::bad branch_prefix"; exit 1;; esac
+          wd=$(realpath -m "$GITHUB_WORKSPACE/$WD")
+          case "$wd/" in "$GITHUB_WORKSPACE"/*) ;; *) echo "::error::workdir must stay inside the checkout"; exit 1;; esac
+          mkdir -p "$wd"
+          # the hard limit leaves 10 min for uploads and the final status commit
+          tm=${TM%%.*}
+          echo "IR_HARD_MINUTES=$(( tm > 20 ? tm - 10 : tm ))" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/irun-state"
+          { echo "IR_SESSION=$s"; echo "IR_BRANCH=$PREFIX$s"; echo "IR_WORKDIR=$wd"
+            echo "IR_STATE=$RUNNER_TEMP/irun-state"; echo "IR_BRANCH_DIR=$RUNNER_TEMP/irun-branch"; } >> "$GITHUB_ENV"
+          { echo "session=$s"; echo "branch=$PREFIX$s"; } >> "$GITHUB_OUTPUT"
+
+      - name: Profile ${{ inputs.profile }}
+        if: inputs.profile != ''
+        run: bash "$IR_HOME/worker/ir.sh" profile "$IR_PROFILE"
+
+      - name: Caller setup ${{ inputs.setup }}
+        if: inputs.setup != ''
+        env:
+          SETUP: ${{ inputs.setup }}
+        run: |
+          test -f "$SETUP" || { echo "::error::setup script not found: $SETUP"; exit 1; }
+          bash "$SETUP"
+
+      - name: Caller exec hook
+        if: inputs.exec_hook != ''
+        env:
+          HOOK: ${{ inputs.exec_hook }}
+        run: |
+          test -f "$HOOK" || { echo "::error::exec_hook not found: $HOOK"; exit 1; }
+          echo "IR_EXEC_HOOK=$(realpath "$HOOK")" >> "$GITHUB_ENV"
+
+      - name: Container
+        run: bash "$IR_HOME/worker/ir.sh" container
+
+      - name: SSH (optional)
+        if: inputs.ssh
+        run: bash "$IR_HOME/worker/ir.sh" ssh
+
+      - name: Session (branch ${{ steps.name.outputs.branch }})
+        id: worker
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "### Interactive runner session \`$IR_SESSION\`"
+            echo "Branch \`$IR_BRANCH\`: commit \`cmd/<name>.sh\`, read \`out/<name>.txt\` + \`out/<name>.json\`, end with \`ctl/STOP\`."
+            echo "Protocol: https://github.com/silicon-valley-mafia/interactive-runner/blob/main/docs/PROTOCOL.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+          python3 -u "$IR_HOME/worker/irun.py"
+
+      - name: Stop container
+        if: always()
+        run: bash "$IR_HOME/worker/ir.sh" stop-container
+
+      - name: Upload artifact
+        if: always() && inputs.artifact_paths != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: irun-${{ steps.name.outputs.session }}
+          path: ${{ inputs.artifact_paths }}
+          retention-days: ${{ inputs.artifact_retention_days }}
+          if-no-files-found: warn
+
+      - name: Summary
+        if: always()
+        env:
+          REASON: ${{ steps.worker.outputs.reason }}
+        run: echo "Session ended: ${REASON:-error (see the log)}" >> "$GITHUB_STEP_SUMMARY"

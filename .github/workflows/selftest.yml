@@ -1,0 +1,104 @@
+# Self-test: unit tests, then two LIVE sessions at the same time (one on the runner with the example
+# profile + caller setup, one inside a container image), each driven by a client job acting like an agent.
+name: Self-test
+
+on:
+  push:
+    branches: [main]
+    paths: ["worker/**", "profiles/**", "tests/**", ".github/workflows/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests (worker/irun.py)
+        run: python3 -W ignore -m unittest discover -s tests -v
+      - name: Shell syntax
+        run: for f in worker/*.sh profiles/*/*.sh tests/hooks/*.sh; do bash -n "$f" && echo "ok $f"; done
+
+  host:
+    needs: unit
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/session.yml
+    with:
+      session: st-host-${{ github.run_id }}-${{ github.run_attempt }}
+      profile: example
+      setup: tests/hooks/setup.sh
+      session_minutes: 20
+      idle_minutes: 6
+      command_timeout_s: 20
+      poll_seconds: 5
+      live_output_seconds: 5
+      timeout_minutes: 30
+      tools_ref: ${{ github.sha }}
+      artifact_paths: README.md
+
+  host-client:
+    needs: unit
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Drive the host session like an agent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -u tests/driver.py --suite host --branch irun/st-host-${{ github.run_id }}-${{ github.run_attempt }}
+
+  container:
+    needs: unit
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/session.yml
+    with:
+      session: st-ctr-${{ github.run_id }}-${{ github.run_attempt }}
+      image: python:3.12-slim
+      session_minutes: 20
+      idle_minutes: 6
+      command_timeout_s: 20
+      poll_seconds: 5
+      live_output_seconds: 5
+      timeout_minutes: 30
+      tools_ref: ${{ github.sha }}
+
+  container-client:
+    needs: unit
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Drive the container session like an agent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -u tests/driver.py --suite container --branch irun/st-ctr-${{ github.run_id }}-${{ github.run_attempt }}
+
+  check:
+    needs: [host, host-client, container, container-client]
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: All parts passed, sessions ended by STOP
+        run: |
+          echo "host: ${{ needs.host.result }} (${{ needs.host.outputs.reason }}), client ${{ needs.host-client.result }}"
+          echo "container: ${{ needs.container.result }} (${{ needs.container.outputs.reason }}), client ${{ needs.container-client.result }}"
+          test "${{ needs.host.result }}" = success
+          test "${{ needs.host-client.result }}" = success
+          test "${{ needs.container.result }}" = success
+          test "${{ needs.container-client.result }}" = success
+          test "${{ needs.host.outputs.reason }}" = STOP
+          test "${{ needs.container.outputs.reason }}" = STOP
+      - name: Delete the test session branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git init -q /tmp/r && cd /tmp/r
+          for b in st-host st-ctr; do
+            git push -q "$url" --delete "irun/$b-${{ github.run_id }}-${{ github.run_attempt }}" || true
+          done

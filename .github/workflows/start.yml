@@ -1,0 +1,38 @@
+# Start a session in THIS repo by hand (Actions tab) or by an agent (actions_run_trigger run_workflow).
+# Copy templates/interactive.yml to use the runner from another repo instead.
+name: Start a session
+
+on:
+  workflow_dispatch:
+    inputs:
+      session:
+        description: "Session name (branch irun/<name>); empty = run id"
+        default: ""
+      profile:
+        description: "Built-in profile (empty = none)"
+        default: ""
+      image:
+        description: "Container image (empty = run on the runner)"
+        default: ""
+      session_minutes:
+        default: "60"
+      idle_minutes:
+        default: "30"
+      ssh:
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  session:
+    uses: ./.github/workflows/session.yml
+    with:
+      session: ${{ inputs.session }}
+      profile: ${{ inputs.profile }}
+      image: ${{ inputs.image }}
+      session_minutes: ${{ fromJSON(inputs.session_minutes) }}
+      idle_minutes: ${{ fromJSON(inputs.idle_minutes) }}
+      ssh: ${{ inputs.ssh }}
+      tools_ref: ${{ github.sha }}
