@@ -95,6 +95,10 @@ program started by a container command shows up on the same screen. Drive it wit
 | agent with file tools | read `files/<name>/screen.png` (binary): e.g. custom MCP `read_file_any_size` (base64); check `sha256` from `out/<name>.json` |
 | agent that can see images | decode the PNG and look at it — then decide the next `click` / `key`. (Planned: an image return mode in the custom GitHub MCP so LLM clients get the picture directly instead of base64 text.) |
 
+Every screenshot also prints a **caption line** to `out/<name>.txt`, e.g.
+`screenshot: …/screen.png (11882 bytes, 1600x1000 screen, active window: term-one)`, so a reader that cannot see
+images can still follow the run (together with `windows` / `active`).
+
 A typical agent loop: `.gui` file → read `screen.png` → pick coordinates → next `.gui` file. Each round trip is
 ~10–20 s, so batch several actions per file when you don't need to look in between.
 
