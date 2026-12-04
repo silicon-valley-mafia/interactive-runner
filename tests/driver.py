@@ -158,8 +158,8 @@ def check_png(c, rel, sha):
 
 
 def suite_gui(c):
-    gui = ("run xterm -T term-one -geometry 70x16+40+40\nwaitfor term-one\n"
-           "run xterm -T term-two -geometry 70x16+700+420\nwaitfor term-two\nwait 1\nactive\n"
+    gui = ("run xterm -xrm 'XTerm*allowTitleOps: false' -T term-one -geometry 70x16+40+40\nwaitfor term-one\n"
+           "run xterm -xrm 'XTerm*allowTitleOps: false' -T term-two -geometry 70x16+700+420\nwaitfor term-two\nwait 1\nactive\n"
            "key alt+Tab\nwait 1\nactive\nwindows\n")
     r, t = c.run("020-apps.gui", gui)
     a = actives(t)
@@ -200,7 +200,7 @@ def suite_container(c):
     check("isolated" in t and "SEES-GIT" not in t, "container cannot see the worker's git dir (token)")
     r, t = c.run("014-display.sh", "echo display=$DISPLAY; ls /tmp/.X11-unix\n")
     check("display=:99" in t and "X99" in t, "container sees the virtual screen (DISPLAY + X socket)")
-    r, t = c.run("015-host.gui", "run xterm -T ctr-session\nwaitfor ctr-session\nactive\n")
+    r, t = c.run("015-host.gui", "run xterm -xrm 'XTerm*allowTitleOps: false' -T ctr-session\nwaitfor ctr-session\nactive\n")
     check(actives(t) == ["ctr-session"], ".gui commands run on the runner in container mode")
 
 
