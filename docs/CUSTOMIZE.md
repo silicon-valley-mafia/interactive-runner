@@ -55,7 +55,7 @@ profiles/<name>/
 Add a row to `profiles/README.md`, and a self-test job (copy the `host` + `host-client` pair in
 `.github/workflows/selftest.yml`, with a driver suite that checks the tool).
 
-## Planned integration: OpenLane (second step, not built yet)
+## OpenLane integration (`openlane1` built 2026-12-04 — [OPENLANE.md](OPENLANE.md); `openlane2` next)
 
 Goal: replace openlane-actions' own session loop with this worker, keeping its flow steps.
 
@@ -82,3 +82,20 @@ Requirements for the OpenLane profiles (from the review):
 | R6 | KLayout DRC as a selectable signoff step (router DRC = 0 is not signoff) |
 | R7 | learning log per command: command, exit, key log lines, run time (not full logs) |
 | R8 | watch memory: report peak RSS / session peaks (done in the worker) |
+
+How `openlane1` meets them (details and measured numbers in [OPENLANE.md](OPENLANE.md)):
+
+| # | built as | verified |
+|---|---|---|
+| R1 | `make pdk` (ciel) for open PDKs; `IR_OL_PDK_FROM_PRIVATE` points `PDK_ROOT` at the read-only private source | open PDK live; private kit untested (no kit yet) |
+| R2 | `ol step <stage>…` — OpenLane's own interactive commands, one stage list | live + self-test |
+| R3 | state saved after every stage, resumed by the next process; `ol save` / `ol restore` for a later session | live + self-test (save → delete → restore → step) |
+| R4 | `metrics.json` after every step: DRC / LVS / antenna, setup + hold slack, cells, area; sha256 of final GDS / DEF / netlists | live + self-test |
+| R5 | KLayout batch PNG per step + caption with % drawn (empty render = warning) | live + self-test |
+| R6 | `ol kdrc` / stage `kdrc`: the PDK's full `sky130A_mr.drc` on the signoff GDS | live + self-test incl. negative control |
+| R7 | `learn.md`: command, exit, seconds, key lines of every command | live + self-test |
+| R8 | worker `status.json` resources | worker self-test |
+
+The image-per-command design above was replaced: OpenLane 1 also runs in ONE long-lived container (same mounts /
+user as `make mount`), because the run state then stays put between commands. The `ci.mk` exec route of
+openlane-actions is no longer needed here.
