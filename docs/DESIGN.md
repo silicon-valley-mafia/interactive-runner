@@ -30,14 +30,23 @@ OpenLane-only session loop in `openlane-actions` (scripts/ol.sh `session`), whic
 | D8 | Python stdlib, no packages | runs on any runner image; unit-testable without git |
 | D9 | live output by re-committing `out/<name>.txt` | agents see progress on long flows with the same file tools |
 | D10 | resume by session name, busy guard 15 min | a 6-h job limit can be bridged; no two runners on one branch |
+| D11 | container commands run in their own session (`setsid`, python3/perl fallback) + in-container group kill | killing the `docker exec` client does NOT stop the process inside; found live 2026-12-04 (cancelled command kept ticking) |
+| D12 | checkouts with `persist-credentials: false`; container mounts only workspace + state dir | commands must not find the job token in `.git/config` or the worker's branch checkout |
 
 ## Tests
 
-- `tests/test_irun.py`: 23 unit tests with `LocalTransport` (order, exit codes, env persistence, token hidden,
+- `tests/test_irun.py`: 26 unit tests with `LocalTransport` (order, exit codes, env persistence, token hidden,
   timeout kills the process tree, cancel, live output, idle/time limit/extend/hard cap, names, file caps,
-  exec hooks incl. `--exec-default`, resume, busy guard, container argv). Mutation check: 12/12 killed.
+  exec hooks incl. `--exec-default`, resume, busy guard, container argv, and container mode through a fake
+  container CLI that — like the real one — leaves the inner process running when the client is killed).
+  Mutation check: 18/18 killed.
+- Lessons from the first live runs: dash (Ubuntu's `sh`) rejects `kill -- -PGID` (use `kill -TERM -PGID`); YAML
+  plain scalars must not contain `: ` (a workflow-file error shows only as an instant failed run — dispatching the
+  workflow returns the real message with the line number).
 - `.github/workflows/selftest.yml`: two live sessions at the same time (runner + example profile + caller setup;
-  `python:3.12-slim` container), each driven over git by `tests/driver.py` like an agent; then branches deleted.
+  `python:3.12-slim` container), each driven over git by `tests/driver.py` like an agent (incl. "cancelled command
+  is really gone", "checkout stores no token", "container cannot see the worker's git dir"); then branches deleted.
+  First fully green run: 47354395638 (round trips 5–11 s).
 
 ## Open
 
