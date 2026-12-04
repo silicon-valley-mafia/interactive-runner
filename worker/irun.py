@@ -457,11 +457,12 @@ def container_kill(cfg, state_dir, stem):
         return
     cli = cfg.get("container_cli") or "docker"
     pidfile = os.path.join(state_dir, "pid-" + stem)
-    # group kill; if the command is not a group leader (no setsid/python3/perl in the image) kill the pid only
+    # group kill; if the command is not a group leader (no setsid/python3/perl in the image) kill the pid only.
+    # No `--`: dash's kill builtin rejects it (then only the leader died and children survived).
     script = ('p=$(cat "$1" 2>/dev/null) || exit 0; '
-              'kill -TERM -- "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null || exit 0; '
-              'i=0; while { kill -0 -- "-$p" || kill -0 "$p"; } 2>/dev/null && [ $i -lt 20 ]; do sleep 0.5; i=$((i+1)); done; '
-              'kill -KILL -- "-$p" 2>/dev/null; kill -KILL "$p" 2>/dev/null; exit 0')
+              'kill -TERM -"$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null || exit 0; '
+              'i=0; while { kill -0 -"$p" || kill -0 "$p"; } 2>/dev/null && [ $i -lt 20 ]; do sleep 0.5; i=$((i+1)); done; '
+              'kill -KILL -"$p" 2>/dev/null; kill -KILL "$p" 2>/dev/null; exit 0')
     try:
         subprocess.run([cli, "exec", c, "sh", "-c", script, "irun-kill", pidfile], timeout=30,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
