@@ -1,5 +1,6 @@
-# Self-test: unit tests, then two LIVE sessions at the same time (one on the runner with the example
-# profile + caller setup, one inside a container image), each driven by a client job acting like an agent.
+# Self-test: unit tests, then three LIVE sessions at the same time (one on the runner with the example
+# profile + caller setup, one inside a container image, one with the openlane1 profile running the counter
+# design through OpenLane 1 step by step), each driven by a client job acting like an agent.
 name: Self-test
 
 on:
@@ -20,7 +21,9 @@ jobs:
       - name: Unit tests (worker/irun.py)
         run: python3 -W ignore -m unittest discover -s tests -v
       - name: Shell syntax
-        run: for f in worker/*.sh profiles/*/*.sh tests/hooks/*.sh; do bash -n "$f" && echo "ok $f"; done
+        run: for f in worker/*.sh profiles/*/*.sh profiles/*/bin/* tests/hooks/*.sh; do bash -n "$f" && echo "ok $f"; done
+      - name: Python syntax (profiles, tests)
+        run: python3 -m py_compile profiles/*/*.py tests/*.py && echo ok
 
   host:
     needs: unit
@@ -80,6 +83,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -u tests/driver.py --suite container --branch irun/st-ctr-${{ github.run_id }}-${{ github.run_attempt }}
 
+  openlane1:
+    needs: unit
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/session.yml
+    with:
+      session: st-ol1-${{ github.run_id }}-${{ github.run_attempt }}
+      profile: openlane1
+      workdir: examples/counter_ol1
+      session_minutes: 45
+      idle_minutes: 10
+      command_timeout_s: 1500
+      poll_seconds: 5
+      live_output_seconds: 5
+      timeout_minutes: 60
+      tools_ref: ${{ github.sha }}
+
+  openlane1-client:
+    needs: unit
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - name: Drive the OpenLane 1 session like an agent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -u tests/driver.py --suite openlane1 --branch irun/st-ol1-${{ github.run_id }}-${{ github.run_attempt }}
+
   private-source:
     needs: unit
     if: github.event_name != 'pull_request'
@@ -120,7 +151,7 @@ jobs:
           echo "PASS private clone ($(wc -l < "$h") kit hashes)"
 
   check:
-    needs: [host, host-client, container, container-client, private-source]
+    needs: [host, host-client, container, container-client, openlane1, openlane1-client, private-source]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -128,13 +159,17 @@ jobs:
         run: |
           echo "host: ${{ needs.host.result }} (${{ needs.host.outputs.reason }}), client ${{ needs.host-client.result }}"
           echo "container: ${{ needs.container.result }} (${{ needs.container.outputs.reason }}), client ${{ needs.container-client.result }}"
+          echo "openlane1: ${{ needs.openlane1.result }} (${{ needs.openlane1.outputs.reason }}), client ${{ needs.openlane1-client.result }}"
           test "${{ needs.host.result }}" = success
           test "${{ needs.host-client.result }}" = success
           test "${{ needs.container.result }}" = success
           test "${{ needs.container-client.result }}" = success
+          test "${{ needs.openlane1.result }}" = success
+          test "${{ needs.openlane1-client.result }}" = success
           test "${{ needs.private-source.result }}" = success
           test "${{ needs.host.outputs.reason }}" = STOP
           test "${{ needs.container.outputs.reason }}" = STOP
+          test "${{ needs.openlane1.outputs.reason }}" = STOP
       - name: Delete the test session branches
         if: always()   # also after a failed check, or they pile up
         env:
@@ -142,6 +177,6 @@ jobs:
         run: |
           url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git init -q /tmp/r && cd /tmp/r
-          for b in st-host st-ctr; do
+          for b in st-host st-ctr st-ol1; do
             git push -q "$url" --delete "irun/$b-${{ github.run_id }}-${{ github.run_attempt }}" || true
           done
