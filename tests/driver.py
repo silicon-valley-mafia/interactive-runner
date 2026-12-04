@@ -125,8 +125,8 @@ def common(c):
     r, t = c.wait_out("007-long")
     check(r["cancelled"] and r["seconds"] < 39, "cancel a running command")
     time.sleep(6)
-    r, t = c.run("007b-after-cancel.sh", "ps -eo args 2>/dev/null | grep -c '[t]ick-' || "
-                 "grep -l 'seq 1 40' /proc/[0-9]*/cmdline 2>/dev/null | wc -l\n")
+    # the cancelled command's shell has .../cmd/007-long.sh in its cmdline; [g] keeps grep from matching itself
+    r, t = c.run("007b-after-cancel.sh", "grep -la '007-lon[g][.]sh' /proc/[0-9]*/cmdline 2>/dev/null | wc -l\n")
     check(t.strip().splitlines()[-1].strip() == "0", "cancelled command is really gone (no leftover process)")
     c.put({"ctl/extend-a": "5"}, "extend")
     r, t = c.run("008-py.py", "import sys, os; print('py', sys.version_info[:2], os.getcwd())\n")
