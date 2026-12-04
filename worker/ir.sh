@@ -70,8 +70,20 @@ do_gui() {
   if ! DISPLAY=$d xdotool getdisplaygeometry >/dev/null 2>&1; then
     echo "::error::virtual screen did not start"; cat "$st/xvfb.log"; exit 1
   fi
-  DISPLAY=$d setsid -f openbox >"$st/openbox.log" 2>&1 </dev/null   # window manager: focus, Alt+Tab, decorations
-  for i in $(seq 1 25); do DISPLAY=$d wmctrl -m >/dev/null 2>&1 && break; sleep 0.2; done
+  # window manager: focus, Alt+Tab, decorations. openbox first; fluxbox if openbox does not come up
+  start_wm() {  # $1 = command line; true once an EWMH window manager answers
+    echo "--- $1" >>"$st/wm.log"
+    # shellcheck disable=SC2086
+    DISPLAY=$d setsid -f $1 >>"$st/wm.log" 2>&1 </dev/null
+    for i in $(seq 1 25); do DISPLAY=$d wmctrl -m >/dev/null 2>&1 && return 0; sleep 0.2; done
+    return 1
+  }
+  if ! start_wm "openbox --sm-disable"; then
+    echo "openbox did not come up, trying fluxbox"
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends fluxbox >/dev/null 2>&1 || true
+    start_wm fluxbox || echo "::warning::no window manager came up - focus / Alt+Tab will not work (see the log below)"
+  fi
+  sed 's/^/  wm: /' "$st/wm.log" | tail -n 20
   DISPLAY=$d xsetroot -solid '#2b3a4a' 2>/dev/null || true
   genv DISPLAY "$d"
   genv IR_GUI on
