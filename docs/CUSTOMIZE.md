@@ -66,5 +66,19 @@ Goal: replace openlane-actions' own session loop with this worker, keeping its f
 | exec.sh | `make -f Makefile -f ci.mk ci_exec` with `CI_CMD` (no `-ti`) | default (`--exec-default`) |
 | workdir | `/openlane/designs/<name>` inside | the design dir |
 
-Either as `profiles/openlane1` / `profiles/openlane2` here, or as hooks inside openlane-actions calling
-`session.yml` with `setup:`/`exec_hook:`. To be decided with the Coach.
+**Decided (Coach review, 2026-12-04):** the profiles live **here** (`profiles/openlane1`, `profiles/openlane2`), so
+every session — including a second Coach session — just sets `profile: openlane1`. `openlane-actions` stays the batch
+"full flow + metrics" repo and should call the same profile so the two cannot drift. OpenLane 1 stays the default.
+
+Requirements for the OpenLane profiles (from the review):
+
+| # | requirement |
+|---|---|
+| R1 | PDK from outside the repo: open PDKs via ciel/volare; licensed kits via a secret / private source at run time, never committed (see LIMITS.md) |
+| R2 | step-by-step flow control (prep → synthesis → floorplan → …) via `flow.tcl -interactive` |
+| R3 | save / restore state (e.g. OpenROAD `.odb` + run folder to the artifact) so a 6-h job limit does not lose progress |
+| R4 | standard exports per step: metrics, DRC count, setup/hold slack, cell count; GDS/DEF as artifact with sha256 |
+| R5 | a rendered layout PNG per stage (KLayout batch) — viewable from chat, unlike GDS |
+| R6 | KLayout DRC as a selectable signoff step (router DRC = 0 is not signoff) |
+| R7 | learning log per command: command, exit, key log lines, run time (not full logs) |
+| R8 | watch memory: report peak RSS / session peaks (done in the worker) |
