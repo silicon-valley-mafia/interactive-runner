@@ -78,4 +78,8 @@ path) and `$IR_PRIVATE_COMMIT`; `status.json` → `private_source` shows repo + 
 - **Refused unless the repo running the session is private** (outputs are committed to its branch).
 - The token is used for the clone only: not written to `.git/config`, removed from every command's environment,
   masked in logs.
-- Kit/layout file types are never exported to `files/` (deny-list, PROTOCOL.md). Don't `cat` kit files into output.
+- Kit/layout file types are never exported to `files/` (deny-list, PROTOCOL.md), and neither is any file identical
+  to a kit file (sha256 match, any name). Don't `cat` kit files into output — `out/<name>.txt` is not filtered.
+- Private repos run on the smaller runner (2 CPU / 8 GB) and use the 2,000 Actions minutes/month of GitHub Free:
+  keep kit sessions short (save/restore the design database between sessions) and do open-PDK (sky130) learning
+  work in a public repo.
