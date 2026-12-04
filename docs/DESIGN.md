@@ -32,6 +32,11 @@ OpenLane-only session loop in `openlane-actions` (scripts/ol.sh `session`), whic
 | D10 | resume by session name, busy guard 15 min | a 6-h job limit can be bridged; no two runners on one branch |
 | D11 | container commands run in their own session (`setsid`, python3/perl fallback) + in-container group kill | killing the `docker exec` client does NOT stop the process inside; found live 2026-12-04 (cancelled command kept ticking) |
 | D12 | checkouts with `persist-credentials: false`; container mounts only workspace + state dir | commands must not find the job token in `.git/config` or the worker's branch checkout |
+| D13 | the **runner** enforces a deny-list for PDK/foundry/layout file types in `files/` (not each profile) | Coach review 2026-12-04: licensed kits must never be redistributed; one place to get it right |
+| D14 | sha256 + bytes for every exported file | agents cannot safely move binaries through chat; checksums let them verify a copy fetched another way |
+| D15 | per-command `peak_rss_mb` (wait4) + session `resources` peaks | memory kills during placement must be visible early |
+| D16 | OpenLane integration = profiles in this repo; openlane-actions reuses them | Coach review: one protocol in one place; a second session only sets `profile:` |
+| D17 | `$IR_ENV` is sourced for every command type, not only `.sh` | found in the first MCP-driven session (a `.py` command did not see a value) |
 
 ## Tests
 
@@ -39,7 +44,8 @@ OpenLane-only session loop in `openlane-actions` (scripts/ol.sh `session`), whic
   timeout kills the process tree, cancel, live output, idle/time limit/extend/hard cap, names, file caps,
   exec hooks incl. `--exec-default`, resume, busy guard, container argv, and container mode through a fake
   container CLI that — like the real one — leaves the inner process running when the client is killed).
-  Mutation check: 18/18 killed.
+  Mutation check: 18/18 killed. Round 2 (Coach review): 34 tests, 12/12 new mutants killed (incl. graceful TERM
+  period and the already-reaped edge case).
 - Lessons from the first live runs: dash (Ubuntu's `sh`) rejects `kill -- -PGID` (use `kill -TERM -PGID`); YAML
   plain scalars must not contain `: ` (a workflow-file error shows only as an instant failed run — dispatching the
   workflow returns the real message with the line number).
