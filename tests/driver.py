@@ -4,7 +4,7 @@
   python3 tests/driver.py --branch irun/st-host-123 --suite host
 Needs GH_TOKEN (contents: write) and GITHUB_REPOSITORY.
 """
-import argparse, json, os, shutil, subprocess, sys, tempfile, time
+import argparse, hashlib, json, os, shutil, subprocess, sys, tempfile, time
 
 FAILS = []
 
@@ -139,12 +139,52 @@ def common(c):
     check(True, "bad file name rejected with a result file")
 
 
+def actives(t):
+    """Window titles printed by the `active` action of a .gui command, in order."""
+    lines, res = t.splitlines(), []
+    for i, l in enumerate(lines):
+        if l.strip() == "> active" and i + 1 < len(lines):
+            res.append(lines[i + 1].strip())
+    return res
+
+
+def check_png(c, rel, sha):
+    c.sync()
+    p = c.path(rel)
+    ok = os.path.exists(p)
+    data = open(p, "rb").read() if ok else b""
+    check(ok and data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) > 1000, f"screenshot {rel} is a PNG ({len(data)} bytes)")
+    check(hashlib.sha256(data).hexdigest() == sha, f"screenshot {rel} sha256 matches out/*.json")
+
+
+def suite_gui(c):
+    gui = ("run xterm -T term-one -geometry 70x16+40+40\nwaitfor term-one\n"
+           "run xterm -T term-two -geometry 70x16+700+420\nwaitfor term-two\nwait 1\nactive\n"
+           "key alt+Tab\nwait 1\nactive\nwindows\n")
+    r, t = c.run("020-apps.gui", gui)
+    a = actives(t)
+    check(r["exit"] == 0 and len(a) == 2, f"gui actions ran (active titles {a})")
+    check(len(a) == 2 and a[0] == "term-two" and a[1] == "term-one", "Alt+Tab switches the active window")
+    shot = {f["path"]: f for f in r["files"]}.get("screen.png")
+    check(bool(shot) and "skipped" not in shot, "automatic screenshot exported")
+    if shot:
+        check_png(c, "files/020-apps/screen.png", shot["sha256"])
+    r, t = c.run("021-type.gui", "focus term-one\nclick 200 150\ntype echo typed-ok > /tmp/irun-typed.txt\nkey Return\nwait 1\nmouse\n")
+    check("x:200 y:150" in t, "mouse click position")
+    r, t = c.run("022-typed.sh", "cat /tmp/irun-typed.txt\n")
+    check("typed-ok" in t, "keyboard typing reached the application")
+    r, t = c.run("023-cli.sh", "irun-gui shot half.png 50% && irun-gui windows\n")
+    half = {f["path"]: f for f in r["files"]}.get("half.png")
+    check(r["exit"] == 0 and bool(half) and "term-one" in t, "irun-gui on PATH for commands (scaled shot + window list)")
+
+
 def suite_host(c):
     r, t = c.run("010-profile.sh", "echo profile=$IR_EXAMPLE_PROFILE setup=$IR_TEST_SETUP_RAN\n")
     check("profile=example-ok" in t, "profile setup exported env")
     check("setup=yes" in t, "caller setup exported env")
     r, t = c.run("011-hook.sh", "echo hooked\n")
     check("[example exec hook] 011-hook" in t, "profile exec hook wraps commands")
+    suite_gui(c)
     r, t = c.run("012-nocred.sh", "git config --get-regexp 'http.*extraheader' && echo HAS-CRED || echo no-cred\n")
     check("no-cred" in t and "HAS-CRED" not in t, "checkout stores no job token")
 
@@ -158,6 +198,10 @@ def suite_container(c):
     check("workspace-visible" in t, "caller checkout mounted at the same path")
     r, t = c.run("013-isolated.sh", "test -e \"$IR_BRANCH_DIR/.git\" && echo SEES-GIT || echo isolated\n")
     check("isolated" in t and "SEES-GIT" not in t, "container cannot see the worker's git dir (token)")
+    r, t = c.run("014-display.sh", "echo display=$DISPLAY; ls /tmp/.X11-unix\n")
+    check("display=:99" in t and "X99" in t, "container sees the virtual screen (DISPLAY + X socket)")
+    r, t = c.run("015-host.gui", "run xterm -T ctr-session\nwaitfor ctr-session\nactive\n")
+    check(actives(t) == ["ctr-session"], ".gui commands run on the runner in container mode")
 
 
 def main():

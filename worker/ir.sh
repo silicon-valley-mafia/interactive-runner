@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Host-side glue for the interactive runner (GitHub Actions).
 #   ir.sh profile <name>     run profiles/<name>/setup.sh (if any), export IR_EXEC_HOOK from profiles/<name>/exec.sh
+#   ir.sh private            clone a PRIVATE source (e.g. a licensed PDK kit) read-only, only in private repos
+#   ir.sh gui                start a virtual screen (Xvfb + openbox), tools for screenshots / keys / mouse
 #   ir.sh container          start the session's long-lived container (IR_IMAGE), export IR_CONTAINER
 #   ir.sh ssh                optional tmate SSH, only for the GitHub SSH keys of the person who started the run
 #   ir.sh stop-container     remove the container (end of job)
@@ -21,20 +23,82 @@ do_profile() {
   echo "profile $name loaded"
 }
 
+repo_is_private() {  # prints true / false / unknown for the repo running the workflow
+  gh api "repos/${GITHUB_REPOSITORY:?}" --jq .private 2>/dev/null || echo unknown
+}
+
+do_private() {
+  local repo="${IR_PRIVATE_REPO:?IR_PRIVATE_REPO not set}" ref="${IR_PRIVATE_REF:-}"
+  local dest="${IR_PRIVATE_BASE:-${RUNNER_TEMP:-/tmp}/irun-private}"
+  case "$repo" in [A-Za-z0-9]*/[A-Za-z0-9._-]*) ;; *) echo "::error::private_repo must be owner/name"; exit 1;; esac
+  case "$repo$ref" in *[!A-Za-z0-9._/-]*) echo "::error::bad characters in private_repo / private_ref"; exit 1;; esac
+  [ -n "${PRIVATE_TOKEN:-}" ] || {
+    echo "::error::private_repo needs the secret private_token (a fine-grained PAT with Contents: Read-only on $repo)"; exit 1; }
+  local vis; vis=$(repo_is_private)
+  if [ "$vis" != true ]; then
+    echo "::error::refused: $GITHUB_REPOSITORY is not a private repo (private=$vis). A private source (e.g. a licensed" \
+         "PDK kit) may only be used by sessions of a PRIVATE repo, because session outputs are committed to its branch."
+    exit 1
+  fi
+  rm -rf "$dest"; mkdir -p "$dest"
+  local auth; auth=$(printf 'x-access-token:%s' "$PRIVATE_TOKEN" | base64 -w0)
+  echo "::add-mask::$auth"
+  # the token is passed for this clone only (-c), never written to .git/config
+  if ! git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" clone --quiet --depth 1 \
+      ${ref:+--branch "$ref"} "https://github.com/$repo.git" "$dest/src"; then
+    echo "::error::could not clone $repo${ref:+ @ $ref} - check the token (Contents: Read-only on that repo) and the ref"
+    exit 1
+  fi
+  local sha; sha=$(git -C "$dest/src" rev-parse HEAD)
+  chmod -R a-w "$dest/src"
+  genv IR_PRIVATE_DIR "$dest/src"
+  genv IR_PRIVATE_COMMIT "$sha"
+  echo "private source $repo @ ${sha:0:12} -> $dest/src (read-only, $(du -sh "$dest/src" | cut -f1))"
+}
+
+do_gui() {
+  local size="${IR_GUI_SIZE:-1600x1000x24}" d=":${IR_GUI_DISPLAY_NUM:-99}" st="${IR_STATE:-/tmp}"
+  case "$size" in [0-9]*x[0-9]*x[0-9]*) ;; *) echo "::error::gui_size must look like 1600x1000x24"; exit 1;; esac
+  echo "installing the virtual screen tools"
+  sudo apt-get update -qq >/dev/null 2>&1 || true
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+    xvfb xdotool wmctrl openbox imagemagick x11-apps x11-utils xterm >/dev/null
+  mkdir -p "$st"
+  setsid -f Xvfb "$d" -screen 0 "$size" -nolisten tcp -ac >"$st/xvfb.log" 2>&1 </dev/null
+  local i
+  for i in $(seq 1 50); do DISPLAY=$d xdotool getdisplaygeometry >/dev/null 2>&1 && break; sleep 0.2; done
+  if ! DISPLAY=$d xdotool getdisplaygeometry >/dev/null 2>&1; then
+    echo "::error::virtual screen did not start"; cat "$st/xvfb.log"; exit 1
+  fi
+  DISPLAY=$d setsid -f openbox >"$st/openbox.log" 2>&1 </dev/null   # window manager: focus, Alt+Tab, decorations
+  for i in $(seq 1 25); do DISPLAY=$d wmctrl -m >/dev/null 2>&1 && break; sleep 0.2; done
+  DISPLAY=$d xsetroot -solid '#2b3a4a' 2>/dev/null || true
+  genv DISPLAY "$d"
+  genv IR_GUI on
+  genv IR_GUI_SIZE "$size"
+  chmod +x "$IR_HOME/worker/bin/"* 2>/dev/null || true   # files committed via the API carry no exec bit
+  echo "$IR_HOME/worker/bin" >> "${GITHUB_PATH:-/dev/null}"
+  echo "virtual screen $d $(DISPLAY=$d xdotool getdisplaygeometry | tr ' ' x), window manager: $(DISPLAY=$d wmctrl -m | head -1)"
+}
+
 do_container() {
   [ -n "${IR_IMAGE:-}" ] || { echo "no image: commands run on the runner itself"; return 0; }
   local name="irun-${IR_SESSION:-x}"
   local cli="${IR_CONTAINER_CLI:-docker}"
   local ws="${GITHUB_WORKSPACE:-$PWD}" st="${IR_STATE:?IR_STATE not set}"
-  local user_args=()
-  if [ -n "${IR_CONTAINER_USER:-}" ]; then user_args=(--user "$IR_CONTAINER_USER"); fi
+  local args=()
+  if [ -n "${IR_CONTAINER_USER:-}" ]; then args+=(--user "$IR_CONTAINER_USER"); fi
+  # virtual screen: the X socket + DISPLAY, so GUI programs inside the container draw on it
+  if [ -n "${DISPLAY:-}" ] && [ -d /tmp/.X11-unix ]; then args+=(-v /tmp/.X11-unix:/tmp/.X11-unix -e "DISPLAY=$DISPLAY"); fi
+  # private source: read-only, same path
+  if [ -n "${IR_PRIVATE_DIR:-}" ]; then args+=(-v "$IR_PRIVATE_DIR:$IR_PRIVATE_DIR:ro"); fi
   echo "pulling $IR_IMAGE"
   "$cli" pull -q "$IR_IMAGE"
   # same paths inside and out: the workspace + the session state dir ($IR_FILES, $IR_ENV, command copies).
   # NOT all of RUNNER_TEMP: the worker's branch checkout (with the job token in its git config) stays outside.
   mkdir -p "$st"
   # shellcheck disable=SC2086
-  "$cli" run -d --name "$name" "${user_args[@]}" -v "$ws:$ws" -v "$st:$st" -w "$ws" \
+  "$cli" run -d --name "$name" "${args[@]}" -v "$ws:$ws" -v "$st:$st" -w "$ws" \
     ${IR_CONTAINER_OPTIONS:-} --entrypoint "" "$IR_IMAGE" sleep infinity >/dev/null
   "$cli" exec "$name" sh -c 'command -v bash >/dev/null' || echo "::warning::image has no bash: use .py or shebang commands"
   genv IR_CONTAINER "$name"
@@ -63,7 +127,7 @@ do_ssh() {
   if ! command -v tmate >/dev/null; then
     sudo apt-get install -y -qq tmate >/dev/null 2>&1 || { echo "::warning::tmate install failed, SSH skipped"; return 0; }
   fi
-  tmate -a "$keys" -S /tmp/tmate.sock new-session -d -c "${IR_WORKDIR:-$HOME}" "PATH=$HOME/bin:\$PATH bash -l"
+  tmate -a "$keys" -S /tmp/tmate.sock new-session -d -c "${IR_WORKDIR:-$HOME}" "PATH=$HOME/bin:$IR_HOME/worker/bin:\$PATH bash -l"
   tmate -S /tmp/tmate.sock wait tmate-ready
   local ssh; ssh=$(tmate -S /tmp/tmate.sock display -p '#{tmate_ssh}')
   echo "$ssh" > "${RUNNER_TEMP:-/tmp}/irun-ssh.txt"
@@ -71,15 +135,17 @@ do_ssh() {
   {
     echo "### SSH (only ${GITHUB_ACTOR}'s GitHub SSH keys work)"
     echo '```'; echo "$ssh"; echo '```'
-    echo "Type \`irun-shell\` to get the same shell the commands use."
+    echo "Type \`irun-shell\` to get the same shell the commands use; \`irun-gui shot\` etc. for the virtual screen."
   } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   echo "SSH: $ssh"
 }
 
 case "${1:-}" in
   profile) do_profile "${2:?profile name}" ;;
+  private) do_private ;;
+  gui) do_gui ;;
   container) do_container ;;
   stop-container) do_stop_container ;;
   ssh) do_ssh ;;
-  *) echo "usage: ir.sh profile <name>|container|stop-container|ssh" >&2; exit 2 ;;
+  *) echo "usage: ir.sh profile <name>|private|gui|container|stop-container|ssh" >&2; exit 2 ;;
 esac
