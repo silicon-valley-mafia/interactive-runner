@@ -74,7 +74,7 @@ Requirements for the OpenLane profiles (from the review):
 
 | # | requirement |
 |---|---|
-| R1 | PDK from outside the repo: open PDKs via ciel/volare; licensed kits via a secret / private source at run time, never committed (see LIMITS.md) |
+| R1 | PDK from outside the repo: open PDKs via ciel/volare; licensed kits via a secret / private source at run time, never committed (see LIMITS.md). **Built (round 3):** `private_repo` + `private_token` → `$IR_PRIVATE_DIR` read-only (USAGE.md §6); the OpenLane profile points the PDK root at it |
 | R2 | step-by-step flow control (prep → synthesis → floorplan → …) via `flow.tcl -interactive` |
 | R3 | save / restore state (e.g. OpenROAD `.odb` + run folder to the artifact) so a 6-h job limit does not lose progress |
 | R4 | standard exports per step: metrics, DRC count, setup/hold slack, cell count; GDS/DEF as artifact with sha256 |
