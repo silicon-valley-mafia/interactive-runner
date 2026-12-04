@@ -105,11 +105,12 @@ class TestBasics(Base):
 
     def test_python_and_shebang(self):
         self.start()
-        self.put("cmd/001.py", "import sys; print('py', sys.version_info[0])\n")
-        self.put("cmd/002", "#!/bin/sh\necho shebang-ok\n")
+        self.put("cmd/000.sh", "echo 'export PYV=seen-by-all' >> \"$IR_ENV\"\n")
+        self.put("cmd/001.py", "import os, sys; print('py', sys.version_info[0], os.environ.get('PYV'))\n")
+        self.put("cmd/002", "#!/bin/sh\necho shebang-ok $PYV\n")
         self.wait_for("out/002.json")
-        self.assertIn("py 3", self.txt("001"))
-        self.assertIn("shebang-ok", self.txt("002"))
+        self.assertIn("py 3 seen-by-all", self.txt("001"))  # $IR_ENV reaches .py commands too
+        self.assertIn("shebang-ok seen-by-all", self.txt("002"))
         self.stop()
 
     def test_workdir_files_persist(self):
@@ -278,6 +279,93 @@ class TestNamesAndFiles(Base):
         self.stop()
 
 
+class TestReviewFeatures(Base):
+    """Coach review 2026-12-04: checksums, PDK/foundry deny-list, peak memory, session resources."""
+
+    def test_exported_files_have_sha256(self):
+        self.start()
+        self.put("cmd/001.sh", 'printf abc > "$IR_FILES/a.txt"\n')
+        self.wait_for("out/001.json")
+        f = self.out("001")["files"][0]
+        self.assertEqual(f["sha256"], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        self.assertEqual(f["bytes"], 3)
+        self.stop()
+
+    def test_pdk_and_layout_files_are_never_committed(self):
+        self.start()
+        self.put("cmd/001.sh", 'cd "$IR_FILES"; echo x > cells.LIB; echo x > tech.lef; echo x > top.gds; '
+                               'echo x > rules.lydrc; echo ok > metrics.csv\n')
+        self.wait_for("out/001.json")
+        files = {f["path"]: f for f in self.out("001")["files"]}
+        for n in ("cells.LIB", "tech.lef", "top.gds", "rules.lydrc"):
+            self.assertIn("denied", files[n]["skipped"], n)
+            self.assertIn("sha256", files[n], n)  # checksum still reported
+            self.assertFalse(os.path.exists(os.path.join(self.br, "files", "001", n)), n)
+        self.assertNotIn("skipped", files["metrics.csv"])
+        self.assertTrue(os.path.exists(os.path.join(self.br, "files", "001", "metrics.csv")))
+        self.stop()
+
+    def test_deny_list_can_be_changed(self):
+        self.start(files_deny="*.csv")
+        self.put("cmd/001.sh", 'cd "$IR_FILES"; echo x > top.gds; echo x > m.csv\n')
+        self.wait_for("out/001.json")
+        files = {f["path"]: f for f in self.out("001")["files"]}
+        self.assertNotIn("skipped", files["top.gds"])
+        self.assertIn("denied", files["m.csv"]["skipped"])
+        self.stop()
+
+    def test_peak_rss_reported(self):
+        self.start()
+        self.put("cmd/001.py", "b = bytearray(120 * 1024 * 1024)\nfor i in range(0, len(b), 4096): b[i] = 1\nprint('ok')\n")
+        self.wait_for("out/001.json")
+        r = self.out("001")
+        self.assertEqual(r["exit"], 0)
+        self.assertGreaterEqual(r["peak_rss_mb"], 100)
+        self.stop()
+
+    def test_peak_rss_reported_after_cancel(self):
+        self.start()
+        self.put("cmd/001.sh", "echo go; sleep 30\n")
+        self.wait_for("out/001.txt")
+        time.sleep(0.5)
+        self.put("ctl/cancel-001", "")
+        self.wait_for("out/001.json")
+        r = self.out("001")
+        self.assertTrue(r["cancelled"])
+        self.assertIsNotNone(r["exit"])
+        self.assertIsNotNone(r["peak_rss_mb"])
+        self.stop()
+
+    def test_status_has_session_resources(self):
+        self.start()
+        res = self.status()["resources"]
+        self.assertGreater(res["mem_used_peak_gb"], 0)
+        self.assertGreater(res["disk_free_min_gb"], 0)
+        self.stop()
+
+
+class TestKillTree(unittest.TestCase):
+    def test_already_gone_group_still_gets_a_return_code(self):
+        import subprocess
+        p = subprocess.Popen(["true"], start_new_session=True)
+        os.waitpid(p.pid, 0)  # reaped behind Popen's back: group gone, returncode unknown
+        irun.kill_tree(p, irun.reaper(p))
+        self.assertIsNotNone(p.returncode)
+
+
+class TestGracefulStop(Base):
+    def test_cancel_gives_the_command_time_to_clean_up(self):
+        self.start()
+        marker = os.path.join(self.tmp, "cleaned-up")
+        self.put("cmd/001.sh", f"trap 'sleep 1; echo bye > {marker}; exit 0' TERM; echo go; sleep 30 & wait\n")
+        self.wait_for("out/001.txt")
+        time.sleep(0.5)
+        self.put("ctl/cancel-001", "")
+        self.wait_for("out/001.json")
+        self.assertTrue(os.path.exists(marker), "TERM handler was cut short (no grace period before KILL)")
+        self.stop()
+
+
 class TestResume(Base):
     def test_resume_skips_done_and_old_stop(self):
         os.makedirs(os.path.join(self.br, "out"))
@@ -372,7 +460,8 @@ class TestArgv(unittest.TestCase):
     def test_container_argv(self):
         a = irun.default_argv("/s/001.py", "/s/env.sh", {"container": "irun-x", "workdir": "/w"})
         self.assertEqual(a[:5], ["docker", "exec", "-i", "-w", "/w"])
-        self.assertEqual(a[-7:], ["irun-x", "sh", "-c", irun.WRAP, "irun-wrap", "python3", "/s/001.py"])
+        self.assertEqual(a[-12:], ["irun-x", "sh", "-c", irun.WRAP, "irun-wrap",
+                                   "sh", "-c", '. "$1"; shift; exec "$@"', "irun", "/s/env.sh", "python3", "/s/001.py"])
         self.assertIn("IR_FILES", a)
 
     def test_container_passes_ir_vars_but_not_secrets(self):
