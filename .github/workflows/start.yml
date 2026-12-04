@@ -9,8 +9,11 @@ on:
         description: "Session name (branch irun/<name>); empty = run id"
         default: ""
       profile:
-        description: "Built-in profile (empty = none)"
+        description: "Built-in profile (empty = none), e.g. openlane1"
         default: ""
+      workdir:
+        description: "Working directory of commands (openlane1: the design folder, e.g. examples/counter_ol1)"
+        default: "."
       image:
         description: "Container image (empty = run on the runner)"
         default: ""
@@ -35,6 +38,7 @@ jobs:
     with:
       session: ${{ inputs.session }}
       profile: ${{ inputs.profile }}
+      workdir: ${{ inputs.workdir }}
       image: ${{ inputs.image }}
       session_minutes: ${{ fromJSON(inputs.session_minutes) }}
       idle_minutes: ${{ fromJSON(inputs.idle_minutes) }}

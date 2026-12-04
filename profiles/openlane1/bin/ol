@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# `ol` - OpenLane 1 helpers for interactive-runner sessions (runs INSIDE the OpenLane container).
+#   ol info                  versions, PDK, design, run folder
+#   ol flow [flow.tcl args]  full flow for the design folder (= workdir), tag $IR_OL_TAG
+#   ol tcl <file.tcl>        run an OpenLane interactive script: flow.tcl -interactive -file <file>
+#   ol run                   print the run folder
+set -uo pipefail
+DESIGN="${IR_WORKDIR:-$PWD}"
+TAG="${IR_OL_TAG:-irun}"
+RUN="$DESIGN/runs/$TAG"
+
+case "${1:-}" in
+  info)
+    echo "tool:    ${IR_OL_TOOL:-?} @ ${IR_OL1_COMMIT:-?}"
+    echo "image:   $(cat /git_version 2>/dev/null || echo ?)"
+    echo "PDK:     ${PDK:-?} in ${PDK_ROOT:-?}"
+    echo "design:  $DESIGN"
+    echo "run:     $RUN $( [ -d "$RUN" ] && echo '(exists)' || echo '(not yet)')"
+    for t in yosys openroad magic klayout netgen; do printf '%-9s%s\n' "$t:" "$(command -v $t || echo missing)"; done
+    ;;
+  flow)
+    shift
+    cd /openlane && exec ./flow.tcl -design "$DESIGN" -tag "$TAG" -overwrite "$@"
+    ;;
+  tcl)
+    f=$(realpath "${2:?ol tcl <file.tcl>}")
+    cd /openlane && exec ./flow.tcl -interactive -file "$f"
+    ;;
+  run) echo "$RUN" ;;
+  *) sed -n '2,7p' "$0"; exit 2 ;;
+esac
