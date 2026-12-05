@@ -337,6 +337,7 @@ def suite_openlane1(c):
     r, t = c.run("010-new.sh", 'ol new\nol info\necho stages=[$(cat "$(ol run)/ol-stages.txt" 2>/dev/null)]\n', timeout=300)
     check(r["exit"] == 0 and "stages=[]" in t and "(not yet)" not in t and "overrides:" not in t,
           "ol new: fresh run, no stages and no overrides left")
+    check("No such file" not in t, "ol info on a fresh run prints no error lines (run 47466671944 printed one)")
 
     r, t = c.run("011-flow.sh", "ol flow\n", timeout=1500)
     m = files_json(c, "011-flow", "metrics.json")
