@@ -55,22 +55,25 @@ profiles/<name>/
 Add a row to `profiles/README.md`, and a self-test job (copy the `host` + `host-client` pair in
 `.github/workflows/selftest.yml`, with a driver suite that checks the tool).
 
-## OpenLane integration (`openlane1` built 2026-12-04 — [OPENLANE.md](OPENLANE.md); `openlane2` next)
+## OpenLane integration (`openlane1` built 2026-12-04 — [OPENLANE.md](OPENLANE.md))
+
+**Scope (owner decision, 2026-12-05): OpenLane 1 only.** No `openlane2` or LibreLane profile will be built; the
+worker stays generic, so one could still be added later as a separate profile.
 
 Goal: replace openlane-actions' own session loop with this worker, keeping its flow steps.
 
-| piece | OpenLane 1 (default) | OpenLane 2 / LibreLane |
-|---|---|---|
-| setup.sh | `make get-openlane` + `make pdk` (pinned ref), copy the design to `designs/<name>` | `pip install openlane==…`, pre-fetch PDK with the job token |
-| image | none (OL1's own Makefile starts its container per command) | `IR_IMAGE=ghcr.io/efabless/openlane2:<ver>` + PDK mount via `IR_CONTAINER_OPTIONS` |
-| exec.sh | `make -f Makefile -f ci.mk ci_exec` with `CI_CMD` (no `-ti`) | default (`--exec-default`) |
-| workdir | `/openlane/designs/<name>` inside | the design dir |
+| piece | OpenLane 1 (first plan, see the note at the end of this section) |
+|---|---|
+| setup.sh | `make get-openlane` + `make pdk` (pinned ref), copy the design to `designs/<name>` |
+| image | none (OL1's own Makefile starts its container per command) |
+| exec.sh | `make -f Makefile -f ci.mk ci_exec` with `CI_CMD` (no `-ti`) |
+| workdir | `/openlane/designs/<name>` inside |
 
-**Decided (Coach review, 2026-12-04):** the profiles live **here** (`profiles/openlane1`, `profiles/openlane2`), so
+**Decided (Coach review, 2026-12-04):** the profile lives **here** (`profiles/openlane1`), so
 every session — including a second Coach session — just sets `profile: openlane1`. `openlane-actions` stays the batch
 "full flow + metrics" repo and should call the same profile so the two cannot drift. OpenLane 1 stays the default.
 
-Requirements for the OpenLane profiles (from the review):
+Requirements for the OpenLane profile (from the review):
 
 | # | requirement |
 |---|---|
