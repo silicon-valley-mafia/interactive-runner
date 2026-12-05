@@ -130,5 +130,7 @@ Self-test: job pair `openlane1` / `openlane1-client` in `.github/workflows/selft
 - OpenLane 1 image: Python 3.6, KLayout 0.28.2 — profile scripts stay 3.6-compatible.
 - DEF pictures use plain colours (the PDK's colour file hides LEF-named layers: 0.3% drawn with it).
 - Private kits (SCL): wiring exists (`IR_OL_PDK_FROM_PRIVATE` + `private_repo`), untested until a kit + PAT exist;
-  OpenLane 1 needs the kit in OpenLane's PDK layout (`<PDK>/libs.tech/openlane/…`).
+  OpenLane 1 needs the kit in OpenLane's PDK layout (`<PDK>/libs.tech/openlane/…`). `ol kdrc` looks for the
+  sky130 deck (`<PDK>/libs.tech/klayout/drc/<PDK>_mr.drc`): a private kit needs its own KLayout DRC deck there
+  (or `OL_KDRC_OPTS` / a new `OL_KDRC_DECK`) before R6 means anything for it (raised by the Coach, 2026-12-05).
 - `openlane2` profile and openlane-actions calling these profiles: next.
