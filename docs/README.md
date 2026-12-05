@@ -30,13 +30,14 @@ Nothing here is tool-specific: tools (e.g. OpenLane) are added by **profiles / h
 | [LIMITS.md](LIMITS.md) | runner sizes, time limits, costs, GitHub terms, security |
 | [DESIGN.md](DESIGN.md) | architecture, decisions, tests, open items |
 
-## Status (2026-12-04)
+## Status (2026-12-05)
 
 - Worker built and **verified live**: 26 unit tests, 18/18 mutants killed; self-test run 47354395638 = two sessions
   at the same time (runner + example profile, and `python:3.12-slim` container), each driven over git by a client
   job like an agent — all checks PASS, command round trip 5–11 s.
 - Profiles: `example`, and since 2026-12-04 **`openlane1`** (OPENLANE.md) — R1–R8 built, live-verified on the
-  counter design and part of the self-test (third live session). `openlane2` next.
+  counter design and part of the self-test (third live session); merged 2026-12-05 (PR #1), self-test on main
+  run 47460069787 green 9/9. `openlane2` next.
 - Round 3 (2026-12-04): **GUI** (virtual screen, `.gui` command files, `irun-gui`; GUI.md) and **private source**
   (`private_repo` + `private_token`: a licensed kit cloned read-only, only in private repos; USAGE.md §6).
   Self-test run 47373841009 green 7/7 (38 unit tests; live Alt+Tab, click, typing, screenshots, container display,
