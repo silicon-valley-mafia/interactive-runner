@@ -122,7 +122,8 @@ ol step signoff
 | defects found live and fixed | deck chosen by `ls` order (`.lydrc` before `_mr.drc`); KLayout-streamed GDS checked instead of the Magic signoff GDS; signoff picture drew the powered DEF; OpenLane's summary report called mid-run printed `[ERROR]` lines; mid-run slack missing once that report moved to the end (OpenLane writes `*sta.summary.rpt` only there — now read from the STA logs; caught by the self-test) |
 
 Self-test: job pair `openlane1` / `openlane1-client` in `.github/workflows/selftest.yml` (driver suite
-`openlane1` in `tests/driver.py`) runs all of the above on every change.
+`openlane1` in `tests/driver.py`) runs all of the above on every change. Green 9/9: run 47397244643 (branch,
+`59f7177c`) and run 47460069787 (main `56222037`, after PR #1, 2026-12-05).
 
 ## 7. Limits and open items
 
