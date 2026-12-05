@@ -45,7 +45,7 @@ Optional per-design settings: `<design>/irun-openlane.env`, lines `NAME=value`, 
 |---|---|
 | `ol info` | tool / PDK / design / run and the stages done so far |
 | `ol step <stage>…` | runs stages on the run and **resumes** the saved state (every command is a new process) |
-| `ol step … -- K=V,K2=V2` | same, with OpenLane variable overrides for this and later steps |
+| `ol step … -- K=V,K2=V2` | same, with OpenLane variable overrides; they are kept for later steps of this run (`runs/<tag>/ol-overrides.txt`, applied after config.json, so they win) until `ol new`; `ol info` lists them |
 | `ol new` | throws the run away and starts again |
 | `ol flow [flow.tcl args]` | the classic full flow in one go (overwrites the run) |
 | `ol tcl <file.tcl>` | your own OpenLane interactive script (start it with `package require openlane`) |
@@ -120,6 +120,7 @@ ol step signoff
 | pictures | floorplan DEF 15.4% drawn, routed DEF 18.5%, signoff GDS 71.2% (17 colours) |
 | negative control | injected met1 sliver → exactly 1 `m1.1` violation |
 | save → delete → restore → step | 21 MB archive, stages kept, `ol step report` resumed |
+| overrides (2026-12-05) | `ol step place cts route -- PL_TARGET_DENSITY=0.6` with config.json saying 0.5: run config 0.6 after the step and still 0.6 after `ol step signoff` in a new process. Before the fix it stayed 0.5: OpenLane 1's `load_overrides` only sets PDK / STD_CELL_LIBRARY* unless called with `-process_info_only`, so the option was a silent no-op (self-test 47463982268 red on the new check, 47464198162 green with the fix) |
 | defects found live and fixed | deck chosen by `ls` order (`.lydrc` before `_mr.drc`); KLayout-streamed GDS checked instead of the Magic signoff GDS; signoff picture drew the powered DEF; OpenLane's summary report called mid-run printed `[ERROR]` lines; mid-run slack missing once that report moved to the end (OpenLane writes `*sta.summary.rpt` only there — now read from the STA logs; caught by the self-test) |
 
 Self-test: job pair `openlane1` / `openlane1-client` in `.github/workflows/selftest.yml` (driver suite
