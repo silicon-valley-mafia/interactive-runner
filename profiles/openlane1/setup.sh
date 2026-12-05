@@ -33,8 +33,9 @@ img=$(cd "$OL1_DIR" && make -s -f Makefile -f "$P/ci.mk" ci_image)
 
 if [ -n "${IR_OL_PDK_FROM_PRIVATE:-}" ]; then
   [ -n "${IR_PRIVATE_DIR:-}" ] || { echo "::error::IR_OL_PDK_FROM_PRIVATE needs private_repo"; exit 1; }
-  pdk_root=$(realpath -m "$IR_PRIVATE_DIR/$IR_OL_PDK_FROM_PRIVATE")
-  case "$pdk_root/" in "$IR_PRIVATE_DIR"/*) ;; *) echo "::error::IR_OL_PDK_FROM_PRIVATE leaves the private source"; exit 1;; esac
+  priv=$(realpath -m "$IR_PRIVATE_DIR")   # normalised: a trailing / or a symlink must not refuse a valid kit
+  pdk_root=$(realpath -m "$priv/$IR_OL_PDK_FROM_PRIVATE")
+  case "$pdk_root/" in "$priv"/*) ;; *) echo "::error::IR_OL_PDK_FROM_PRIVATE leaves the private source"; exit 1;; esac
   [ -d "$pdk_root/$IR_OL_PDK" ] || echo "::warning::$IR_OL_PDK_FROM_PRIVATE has no folder $IR_OL_PDK (PDK=$IR_OL_PDK)"
   pdk_mount=""   # ir.sh already mounts the private source read-only at the same path
   echo "PDK: private source, PDK_ROOT=$pdk_root (read-only)"
