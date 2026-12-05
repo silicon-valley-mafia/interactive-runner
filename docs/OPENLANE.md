@@ -121,10 +121,11 @@ ol step signoff
 | negative control | injected met1 sliver → exactly 1 `m1.1` violation |
 | save → delete → restore → step | 21 MB archive, stages kept, `ol step report` resumed |
 | overrides (2026-12-05) | `ol step place cts route -- PL_TARGET_DENSITY=0.6` with config.json saying 0.5: run config 0.6 after the step and still 0.6 after `ol step signoff` in a new process. Before the fix it stayed 0.5: OpenLane 1's `load_overrides` only sets PDK / STD_CELL_LIBRARY* unless called with `-process_info_only`, so the option was a silent no-op (self-test 47463982268 red on the new check, 47464198162 green with the fix) |
+| every other option (2026-12-05, run 47466671944) | `ol restore` into a moved design folder: paths rewritten, 0 files with the old path, `ol step report` resumes there; `ol shot pick <def>`: named picture (DEF 18.3% drawn); `ol tcl <file>`: own script runs synthesis and sets the netlist; `ol new`: fresh run, no stages / overrides left; `ol flow`: full flow in 83 s, 11 stages, DRC / LVS 0, final GDS picture 69.5% drawn |
 | defects found live and fixed | deck chosen by `ls` order (`.lydrc` before `_mr.drc`); KLayout-streamed GDS checked instead of the Magic signoff GDS; signoff picture drew the powered DEF; OpenLane's summary report called mid-run printed `[ERROR]` lines; mid-run slack missing once that report moved to the end (OpenLane writes `*sta.summary.rpt` only there — now read from the STA logs; caught by the self-test) |
 
 Self-test: job pair `openlane1` / `openlane1-client` in `.github/workflows/selftest.yml` (driver suite
-`openlane1` in `tests/driver.py`) runs all of the above on every change. Green 9/9: run 47397244643 (branch,
+`openlane1` in `tests/driver.py`) runs all of the above on every change (rule since 2026-12-05: every documented `ol` option has a check that reads its effect back). Green 9/9: run 47397244643 (branch,
 `59f7177c`) and run 47460069787 (main `56222037`, after PR #1, 2026-12-05).
 
 ## 7. Limits and open items

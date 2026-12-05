@@ -312,6 +312,43 @@ def suite_openlane1(c):
     check(all(f"## {n}" in text for n in ("001-info", "002-front", "004-signoff", "006-save")),
           "learning log keeps every command of the session")
 
+    # --- every documented `ol` option, its effect read back (2026-12-05: `-- K=V` had been a silent no-op) ---
+    r, t = c.run("007-moved.sh",
+                 'set -e\nM="$(dirname "$IR_WORKDIR")/counter_ol1_moved"\nrm -rf "$M"; mkdir -p "$M"; cp -r config.json src "$M/"\n'
+                 'IR_WORKDIR="$M" ol restore "$PWD/ol-save/$IR_OL_TAG.tar.gz"\n'
+                 'IR_WORKDIR="$M" OL_AUTO=0 ol step report\n'
+                 'echo old-path-left=$(grep -rlF "counter_ol1/" "$M/runs/$IR_OL_TAG" --include="*.tcl" | wc -l)\n'
+                 'echo moved-step-ok\n', timeout=600)
+    left = re.search(r"old-path-left=(\d+)", t)
+    check(r["exit"] == 0 and "paths rewritten" in t and "moved-step-ok" in t and bool(left) and left.group(1) == "0",
+          f"restore into a moved design folder: paths rewritten, a step resumes there ({left.group(1) if left else '?'} files with the old path)")
+
+    r, t = c.run("008-shot.sh", 'ol shot pick "$(ol run)/results/final/def/counter.def"\n', timeout=300)
+    kind, pct = picture(t)
+    check(r["exit"] == 0 and kind == "DEF" and pct >= 1.0 and os.path.exists(c.path("files/008-shot/pick.png")),
+          f"ol shot <name> <file>: named picture of the given layout ({kind} {pct}% drawn)")
+
+    r, t = c.run("009-tcl.sh",
+                 'cat > /tmp/my.tcl <<EOF\npackage require openlane\nprep -design $IR_WORKDIR -tag tcl-own -overwrite\n'
+                 'run_synthesis\nputs "TCL-OK \\$::env(CURRENT_NETLIST)"\nEOF\nol tcl /tmp/my.tcl\n', timeout=600)
+    check(r["exit"] == 0 and "[STEP" in t and re.search(r"TCL-OK \S+\.v", t) is not None,
+          "ol tcl <file>: own interactive script runs (synthesis, netlist set)")
+
+    r, t = c.run("010-new.sh", 'ol new\nol info\necho stages=[$(cat "$(ol run)/ol-stages.txt" 2>/dev/null)]\n', timeout=300)
+    check(r["exit"] == 0 and "stages=[]" in t and "(not yet)" not in t and "overrides:" not in t,
+          "ol new: fresh run, no stages and no overrides left")
+    check("No such file" not in t, "ol info on a fresh run prints no error lines (run 47466671944 printed one)")
+
+    r, t = c.run("011-flow.sh", "ol flow\n", timeout=1500)
+    m = files_json(c, "011-flow", "metrics.json")
+    s = m.get("summary", {})
+    kind, pct = picture(t)
+    check(r["exit"] == 0 and s.get("status") == "flow completed" and "report" in m.get("stages_done", []),
+          f"ol flow: full flow in one go ({s.get('status')}, stages {len(m.get('stages_done', []))})")
+    check(s.get("router DRC") == 0 and s.get("Magic DRC") == 0 and s.get("LVS errors") == 0,
+          f"ol flow: router DRC / Magic DRC / LVS = 0 ({s.get('router DRC')} / {s.get('Magic DRC')} / {s.get('LVS errors')})")
+    check(kind == "GDS" and pct >= 20.0, f"ol flow: final picture is the GDS ({kind} {pct}% drawn)")
+
 
 def main():
     ap = argparse.ArgumentParser()
