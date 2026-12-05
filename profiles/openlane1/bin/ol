@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# `ol` - OpenLane 1 helpers for interactive-runner sessions (runs INSIDE the OpenLane container).
+# Design folder = the session workdir; run = <design>/runs/$IR_OL_TAG. Docs: interactive-runner docs/OPENLANE.md
+#   ol info                      tool / PDK / design / run, and which stages the run has done
+#   ol step <stage>... [-- K=V,K2=V2]
+#                                run stages on the run, RESUMING its saved state (each call is a new process);
+#                                stages: synth floorplan place cts route sta gds lvs drc antenna report kdrc
+#                                        all (= every stage) | signoff (= sta gds lvs drc antenna report kdrc)
+#                                after the stages: `ol metrics` + `ol shot <last stage>` (OL_AUTO=0 turns it off)
+#   ol new                       start the run again from nothing (deletes runs/$IR_OL_TAG)
+#   ol flow [flow.tcl args]      classic full flow in one go (overwrites the run)
+#   ol tcl <file.tcl>            your own interactive script (flow.tcl -interactive -file), live output
+#   ol metrics                   key numbers -> output + $IR_FILES/metrics.json (+ sha256 of final GDS/DEF)
+#   ol shot [name] [file]        PNG of the newest layout (or <file>) -> $IR_FILES/<name>.png, with a caption
+#   ol kdrc                      KLayout signoff DRC with the PDK deck -> counts per rule (OL_KDRC_GDS=<file>)
+#   ol save                      pack the run -> <design>/ol-save/<tag>.tar.gz (+ .sha256) for an artifact
+#   ol restore <file.tar.gz>     unpack a saved run (paths are rewritten to this design folder)
+set -uo pipefail
+HERE=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+DESIGN="${IR_WORKDIR:-$PWD}"
+TAG="${IR_OL_TAG:-irun}"
+RUN="$DESIGN/runs/$TAG"
+FILES="${IR_FILES:-/tmp/ol-files}"
+ALL="synth floorplan place cts route sta gds lvs drc antenna report kdrc"
+SIGNOFF="sta gds lvs drc antenna report kdrc"
+
+die() { echo "ol: $*" >&2; exit 2; }
+# the signoff GDS: results/final/gds/<top>.gds (Magic), else signoff/<top>.gds, else any GDS of the run
+final_gds() {
+  local top f; top=$(cfgval DESIGN_NAME)
+  for f in "$RUN/results/final/gds/$top.gds" "$RUN/results/signoff/$top.gds" "$RUN"/results/final/gds/*.gds "$RUN"/results/signoff/*.gds; do
+    if [ -f "$f" ]; then echo "$f"; return 0; fi
+  done
+  return 1
+}
+# last stage that changed the layout (floorplan / place / cts / route / gds), from runs/<tag>/ol-stages.txt
+last_layout_stage() { grep -xE 'floorplan|place|cts|route|gds' "$RUN/ol-stages.txt" 2>/dev/null | tail -1; }
+cfgval() { sed -n "s/^set ::env($1) \"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$RUN/config.tcl" 2>/dev/null | tail -1; }
+
+stage_tcl() {
+  case "$1" in
+    synth) echo "run_synthesis" ;;
+    floorplan) echo "run_floorplan" ;;
+    place) echo "run_placement" ;;
+    cts) echo "run_cts; run_resizer_timing" ;;
+    route) echo "run_routing" ;;
+    sta) echo 'if { $::env(RUN_SPEF_EXTRACTION) } { run_parasitics_sta }' ;;
+    gds) echo 'run_magic; if { $::env(RUN_KLAYOUT) } { run_klayout }' ;;
+    lvs) echo "run_magic_spice_export; run_lvs" ;;
+    drc) echo "run_magic_drc" ;;
+    antenna) echo "run_antenna_check" ;;
+    report) echo 'save_final_views; calc_total_runtime; generate_final_summary_report' ;;
+    *) return 1 ;;
+  esac
+}
+
+# Tcl that (re)opens the run: fresh prep, or prep + the state saved by the last process (R3).
+# Edits to config.json still win: the design config is read again after the saved state.
+open_tcl() {
+  cat <<EOF
+fconfigure stdout -buffering line
+package require openlane
+set ol_design {$DESIGN}
+set ol_tag {$TAG}
+EOF
+  cat <<'EOF'
+set ol_cfg "$ol_design/runs/$ol_tag/config.tcl"
+if { [file exists $ol_cfg] } {
+    puts "\[INFO\]: ol: resuming run $ol_tag"
+    file rename -force $ol_cfg $ol_cfg.ol-resume
+    if { [catch {prep -design $ol_design -tag $ol_tag} err] } {
+        file rename -force $ol_cfg.ol-resume $ol_cfg
+        error $err
+    }
+    source $ol_cfg.ol-resume
+    file delete -force $ol_cfg.ol-resume
+    source_config -run_path $::env(RUN_DIR) $::env(DESIGN_CONFIG)
+    save_state "ol: resumed"
+} else {
+    puts "\[INFO\]: ol: new run $ol_tag"
+    prep -design $ol_design -tag $ol_tag
+}
+EOF
+}
+
+run_tcl() {  # run a generated Tcl file through OpenLane's interactive mode
+  (cd /openlane && ./flow.tcl -interactive -file "$1")
+}
+
+do_step() {
+  local stages=() overrides="" s
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --) shift; overrides="${1:-}"; break ;;
+      all) stages+=($ALL) ;;
+      signoff) stages+=($SIGNOFF) ;;
+      *) stages+=("$1") ;;
+    esac
+    shift
+  done
+  [ ${#stages[@]} -gt 0 ] || die "usage: ol step <stage>... (stages: $ALL | all | signoff)"
+  case "$overrides" in *[!A-Za-z0-9_=.,\ -]*) die "overrides may only use A-Z a-z 0-9 _ = . , - and spaces";; esac
+  local tcl_stages=() kdrc=0
+  for s in "${stages[@]}"; do
+    if [ "$s" = kdrc ]; then kdrc=1; continue; fi
+    stage_tcl "$s" >/dev/null || die "unknown stage '$s' (stages: $ALL | all | signoff)"
+    tcl_stages+=("$s")
+  done
+  local rc=0 last="${stages[${#stages[@]}-1]}"
+  if [ ${#tcl_stages[@]} -gt 0 ]; then
+    local f; f=$(mktemp /tmp/ol-step-XXXX.tcl)
+    {
+      open_tcl
+      if [ -n "$overrides" ]; then echo "load_overrides {$overrides}; save_state {ol: overrides}"; fi
+      for s in "${tcl_stages[@]}"; do
+        echo "puts {[INFO]: ol step: $s}"
+        stage_tcl "$s"
+        echo "save_state {ol step: $s done}"
+        echo "set _f [open \$::env(RUN_DIR)/ol-stages.txt a]; puts \$_f $s; close \$_f"
+      done
+      echo 'puts "\[INFO\]: ol step: done (index $::env(CURRENT_INDEX))"'
+    } > "$f"
+    run_tcl "$f" || rc=$?
+    rm -f "$f"
+    if [ "$rc" != 0 ]; then
+      echo "[ERROR]: ol step: failed (exit $rc); the run keeps the state of the last finished stage"
+      last=$(tail -1 "$RUN/ol-stages.txt" 2>/dev/null || echo failed)
+    fi
+  fi
+  if [ "$rc" = 0 ] && [ "$kdrc" = 1 ]; then do_kdrc || rc=$?; fi
+  if [ "${OL_AUTO:-1}" != 0 ] && [ -d "$RUN" ]; then
+    do_metrics || true
+    do_shot "$last" || true
+  fi
+  return "$rc"
+}
+
+do_new() {
+  local f; f=$(mktemp /tmp/ol-new-XXXX.tcl)
+  { echo "fconfigure stdout -buffering line"; echo "package require openlane"
+    echo "prep -design {$DESIGN} -tag {$TAG} -overwrite"; } > "$f"
+  run_tcl "$f"; local rc=$?; rm -f "$f"; return $rc
+}
+
+do_flow() {
+  local f a; f=$(mktemp /tmp/ol-flow-XXXX.tcl)
+  # flow.tcl's own output is block-buffered on a pipe; this wrapper makes it line-buffered (live output)
+  { echo "fconfigure stdout -buffering line"
+    printf 'set argv [list -design {%s} -tag {%s} -overwrite' "$DESIGN" "$TAG"
+    for a in "$@"; do printf ' {%s}' "$a"; done; echo ']'
+    echo 'set argc [llength $argv]'
+    echo 'source /openlane/flow.tcl'; } > "$f"
+  (cd /openlane && tclsh "$f"); local rc=$?; rm -f "$f"
+  if [ "$rc" = 0 ]; then printf '%s\n' $ALL | grep -v kdrc > "$RUN/ol-stages.txt"; fi
+  if [ "${OL_AUTO:-1}" != 0 ] && [ -d "$RUN" ]; then do_metrics || true; do_shot final || true; fi
+  return $rc
+}
+
+do_tcl() {
+  local src; src=$(realpath "${1:?ol tcl <file.tcl>}") || exit 2
+  local f; f=$(mktemp /tmp/ol-tcl-XXXX.tcl)
+  { echo "fconfigure stdout -buffering line"; cat "$src"; } > "$f"
+  run_tcl "$f"; local rc=$?; rm -f "$f"; return $rc
+}
+
+do_metrics() {
+  [ -d "$RUN" ] || die "no run yet ($RUN)"
+  mkdir -p "$FILES"
+  python3 "$HERE/metrics.py" "$RUN" "$FILES/metrics.json"
+}
+
+do_shot() {
+  local name="${1:-layout}" src="${2:-}" lef="" lyp="" kind def
+  case "$name" in *[!A-Za-z0-9._-]*|"") die "bad picture name '$name'";; esac
+  if [ -z "$src" ]; then
+    [ -d "$RUN" ] || { echo "ol shot: no run yet"; return 0; }
+    # the GDS once the last layout-changing stage was gds; otherwise the current layout (DEF)
+    if [ "$(last_layout_stage)" = gds ]; then src=$(final_gds); fi
+    if [ -z "$src" ]; then def=$(cfgval CURRENT_DEF); [ -n "$def" ] && [ -f "$def" ] && src=$def; fi
+  fi
+  [ -n "$src" ] && [ -f "$src" ] || { echo "ol shot: nothing to draw yet"; return 0; }
+  case "$src" in
+    *.def) kind=DEF; lef="$RUN/tmp/merged.nom.lef" ;;   # plain colours: the PDK colour file hides LEF-named layers
+    *) kind=GDS; lyp=$(ls "$PDK_ROOT/$PDK"/libs.tech/klayout/tech/*.lyp 2>/dev/null | head -1) ;;
+  esac
+  mkdir -p "$FILES"
+  local out="$FILES/$name.png" st
+  klayout -zz -r "$HERE/render.py" -rd src="$src" -rd lef="$lef" -rd lyp="$lyp" -rd out="$out" \
+    -rd size="${OL_SHOT_SIZE:-1200}" 2>&1 | grep -v '^$' | tail -3
+  [ -f "$out" ] || { echo "[WARNING]: ol shot: no picture written"; return 1; }
+  st=$(python3 "$HERE/pngstat.py" "$out")
+  echo "picture: files/${IR_CMD_NAME:-?}/$name.png = $kind $(basename "$src") ($st)"
+  case "$st" in *" 0."[0-9]"% drawn"*) echo "[WARNING]: ol shot: the picture is (almost) empty - check the layout / LEFs";; esac
+}
+
+do_kdrc() {
+  [ -d "$RUN" ] || die "no run yet ($RUN)"
+  local gds deck top rep n rc t0 o opts=()
+  gds=${OL_KDRC_GDS:-$(final_gds)}
+  [ -n "$gds" ] && [ -f "$gds" ] || die "kdrc needs a GDS: run 'ol step gds' first (or set OL_KDRC_GDS)"
+  deck=${OL_KDRC_DECK:-}
+  if [ -z "$deck" ]; then  # preference order: the full manufacturing deck first (ls would sort .lydrc first)
+    for o in "$PDK_ROOT/$PDK/libs.tech/klayout/drc/${PDK}_mr.drc" "$PDK_ROOT/$PDK/libs.tech/klayout/drc/${PDK}.lydrc"; do
+      if [ -f "$o" ]; then deck=$o; break; fi
+    done
+  fi
+  [ -n "$deck" ] && [ -f "$deck" ] || die "no KLayout DRC deck for $PDK in the PDK (set OL_KDRC_DECK)"
+  top=$(cfgval DESIGN_NAME); top=${top:-$(basename "$gds" .gds)}
+  mkdir -p "$RUN/reports/signoff/kdrc"
+  rep="$RUN/reports/signoff/kdrc/$top.lyrdb"; rm -f "$rep"
+  for o in ${OL_KDRC_OPTS:-feol=true beol=true offgrid=true floating_met=false seal=false}; do opts+=(-rd "$o"); done
+  echo "[INFO]: ol kdrc: $(basename "$deck") on $(basename "$gds") (top $top)"
+  t0=$(date +%s)
+  klayout -b -r "$deck" -rd input="$gds" -rd top_cell="$top" -rd report="$rep" -rd thr="$(nproc)" "${opts[@]}" \
+    > "$RUN/reports/signoff/kdrc/klayout.log" 2>&1
+  rc=$?
+  [ -f "$rep" ] || { tail -5 "$RUN/reports/signoff/kdrc/klayout.log"
+                     echo "[ERROR]: ol kdrc: no report (exit $rc), see reports/signoff/kdrc/klayout.log"; return 1; }
+  n=$(grep -c '<item>' "$rep")
+  echo "[INFO]: ol kdrc: $n violation(s) in $(( $(date +%s) - t0 )) s -> reports/signoff/kdrc/$top.lyrdb"
+  { echo "KLayout DRC: $n violation(s); deck $(basename "$deck"); gds $(basename "$gds"); $(date -u +%FT%TZ)"
+    python3 "$HERE/metrics.py" --kdrc-rules "$rep"; } > "$RUN/reports/signoff/kdrc/summary.txt"
+  cat "$RUN/reports/signoff/kdrc/summary.txt"
+  mkdir -p "$FILES" && cp "$RUN/reports/signoff/kdrc/summary.txt" "$FILES/kdrc.txt"
+  echo kdrc >> "$RUN/ol-stages.txt"
+}
+
+do_save() {
+  [ -d "$RUN" ] || die "no run yet ($RUN)"
+  mkdir -p "$DESIGN/ol-save"
+  local f="$DESIGN/ol-save/$TAG.tar.gz"
+  tar -C "$DESIGN/runs" -czf "$f" "$TAG" || die "tar failed"
+  (cd "$DESIGN/ol-save" && sha256sum "$TAG.tar.gz" > "$TAG.tar.gz.sha256")
+  echo "saved $(du -h "$f" | cut -f1) -> ol-save/$TAG.tar.gz (sha256 $(cut -c1-16 "$f.sha256")...)"
+  echo "kept after the job only if the session's artifact_paths includes <design>/ol-save"
+}
+
+do_restore() {
+  local f="${1:-}" old
+  [ -n "$f" ] && [ -f "$f" ] || die "usage: ol restore <file.tar.gz> [--force]"
+  if [ -e "$RUN" ] && [ "${2:-}" != --force ]; then die "$RUN exists (add --force to replace it)"; fi
+  if tar -tzf "$f" | grep -qv "^$TAG/"; then die "archive is not a run named $TAG (set IR_OL_TAG to its name)"; fi
+  rm -rf "$RUN"; mkdir -p "$DESIGN/runs"
+  tar -C "$DESIGN/runs" -xzf "$f" || die "untar failed"
+  old=$(cfgval DESIGN_DIR)
+  if [ -n "$old" ] && [ "$old" != "$DESIGN" ]; then
+    grep -rlF "$old" "$RUN" --include='*.tcl' | xargs -r sed -i "s#$old#$DESIGN#g"
+    echo "paths rewritten: $old -> $DESIGN"
+  fi
+  echo "restored run $TAG (stages done: $(tr '\n' ' ' < "$RUN/ol-stages.txt" 2>/dev/null))"
+}
+
+do_info() {
+  echo "tool:    ${IR_OL_TOOL:-?} @ ${IR_OL1_COMMIT:-?} (image $(cat /git_version 2>/dev/null || echo ?))"
+  echo "PDK:     ${PDK:-?} in ${PDK_ROOT:-?}"
+  echo "design:  $DESIGN"
+  if [ -d "$RUN" ]; then echo "run:     $RUN (stages done: $(tr '\n' ' ' < "$RUN/ol-stages.txt" 2>/dev/null))"
+  else echo "run:     $RUN (not yet)"; fi
+  local t; for t in yosys openroad magic klayout netgen; do printf '%-9s%s\n' "$t:" "$(command -v $t || echo missing)"; done
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  info) do_info ;;
+  step) do_step "$@" ;;
+  new) do_new ;;
+  flow) do_flow "$@" ;;
+  tcl) do_tcl "$@" ;;
+  metrics) do_metrics ;;
+  shot) do_shot "$@" ;;
+  kdrc) do_kdrc ;;
+  save) do_save ;;
+  restore) do_restore "$@" ;;
+  run) echo "$RUN" ;;
+  *) sed -n '2,21p' "$0"; exit 2 ;;
+esac

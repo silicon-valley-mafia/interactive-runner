@@ -44,6 +44,12 @@ OpenLane-only session loop in `openlane-actions` (scripts/ol.sh `session`), whic
 | D21 | private source: clone with a one-time auth header, read-only, refused unless the calling repo is private | Deepesh 2026-12-04: SCL lives in a private repo + PAT; licence forbids redistribution, and session outputs are committed |
 | D22 | sha256 of every kit file at clone time; identical exports refused under any name; `*.sp` added to the deny-list | Coach 2026-12-04: extension deny-lists miss e.g. Verilog cell models (`.v` can't be denied — designs use it too). Rejected: refusing commands that read kit files (OpenLane must read them) |
 | D23 | each screenshot prints a caption (size, screen, active window) | Coach: it can't view PNGs yet; base64 re-typed through a chat corrupts silently |
+| D24 | openlane1 = ONE long-lived OpenLane container with `make mount`'s mounts / user (not `make ci_exec` per command) | run state and tool caches stay put; `IR_IMAGE` mechanism of the worker reused, no new worker code |
+| D25 | step-by-step via resume: move `config.tcl` aside, `prep` the same tag, source the saved state, re-read the design config, `save_state` after each stage | OpenLane 1 `prep` refuses an existing tag without `-overwrite` (verified in its source + live); re-reading the config lets edits between steps take effect |
+| D26 | KLayout signoff DRC with the PDK's `sky130A_mr.drc`, plus a negative control in the self-test | OpenLane 1 at v1.0.2 skips `RUN_KLAYOUT_DRC` for sky130A; a 0 from an untested check proves nothing |
+| D27 | pictures: GDS with the PDK colours, DEF with plain colours; caption = % drawn from a PIL-free PNG reader | measured live: the PDK colour file left DEF renders 0.3% drawn (empty); agents can't view images |
+| D28 | OpenLane's `metrics.csv` only after the `report` stage; slack from the newest STA report or log | mid-run OpenLane prints `[ERROR]` lines and marks the run `flow_exceptional_failure`; its `*sta.summary.rpt` only exist after that report |
+| D29 | settings per design in `<design>/irun-openlane.env` (`IR_OL…` names only) instead of a new workflow input | profile setup runs before caller setup; no change to `session.yml` needed |
 
 ## Tests
 
