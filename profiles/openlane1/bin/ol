@@ -4,6 +4,8 @@
 #   ol info                      tool / PDK / design / run, and which stages the run has done
 #   ol step <stage>... [-- K=V,K2=V2]
 #                                run stages on the run, RESUMING its saved state (each call is a new process);
+#                                K=V = OpenLane variable overrides, kept for later steps of this run
+#                                (runs/<tag>/ol-overrides.txt, they win over config.json) until `ol new`;
 #                                stages: synth floorplan place cts route sta gds lvs drc antenna report kdrc
 #                                        all (= every stage) | signoff (= sta gds lvs drc antenna report kdrc)
 #                                after the stages: `ol metrics` + `ol shot <last stage>` (OL_AUTO=0 turns it off)
@@ -64,7 +66,25 @@ set ol_design {$DESIGN}
 set ol_tag {$TAG}
 EOF
   cat <<'EOF'
+# NAME=value,NAME2=value2 -> ::env. (OpenLane's own load_overrides sets only PDK / STD_CELL_LIBRARY* unless
+# called with -process_info_only, so `ol step -- K=V` must not use it.)
+proc ol_overrides {s} {
+    foreach kv [split $s ",\n"] {
+        set kv [string trim $kv]
+        if { $kv eq "" } { continue }
+        set i [string first = $kv]
+        if { $i < 1 } { error "ol: bad override '$kv' (want NAME=value)" }
+        set k [string trim [string range $kv 0 [expr {$i - 1}]]]
+        set ::env($k) [string trim [string range $kv [expr {$i + 1}] end]]
+        puts "\[INFO\]: ol: override $k=$::env($k)"
+    }
+}
 set ol_cfg "$ol_design/runs/$ol_tag/config.tcl"
+if { [file exists $ol_cfg.ol-resume] } {
+    # a resume was killed before it saved: the .ol-resume file is the last complete state
+    puts "\[WARNING\]: ol: the last resume of run $ol_tag was interrupted; using the state saved before it"
+    file rename -force $ol_cfg.ol-resume $ol_cfg
+}
 if { [file exists $ol_cfg] } {
     puts "\[INFO\]: ol: resuming run $ol_tag"
     file rename -force $ol_cfg $ol_cfg.ol-resume
@@ -73,9 +93,13 @@ if { [file exists $ol_cfg] } {
         error $err
     }
     source $ol_cfg.ol-resume
-    file delete -force $ol_cfg.ol-resume
     source_config -run_path $::env(RUN_DIR) $::env(DESIGN_CONFIG)
+    if { [file exists $::env(RUN_DIR)/ol-overrides.txt] } {
+        set _f [open $::env(RUN_DIR)/ol-overrides.txt]; set _s [read $_f]; close $_f
+        ol_overrides $_s
+    }
     save_state "ol: resumed"
+    file delete -force $ol_cfg.ol-resume
 } else {
     puts "\[INFO\]: ol: new run $ol_tag"
     prep -design $ol_design -tag $ol_tag
@@ -111,7 +135,11 @@ do_step() {
     local f; f=$(mktemp /tmp/ol-step-XXXX.tcl)
     {
       open_tcl
-      if [ -n "$overrides" ]; then echo "load_overrides {$overrides}; save_state {ol: overrides}"; fi
+      if [ -n "$overrides" ]; then
+        echo "ol_overrides {$overrides}"
+        echo "set _f [open \$::env(RUN_DIR)/ol-overrides.txt a]; puts \$_f {$overrides}; close \$_f"
+        echo "save_state {ol: overrides}"
+      fi
       for s in "${tcl_stages[@]}"; do
         echo "puts {[INFO]: ol step: $s}"
         stage_tcl "$s"
@@ -255,6 +283,7 @@ do_info() {
   echo "PDK:     ${PDK:-?} in ${PDK_ROOT:-?}"
   echo "design:  $DESIGN"
   if [ -d "$RUN" ]; then echo "run:     $RUN (stages done: $(tr '\n' ' ' < "$RUN/ol-stages.txt" 2>/dev/null))"
+    [ -s "$RUN/ol-overrides.txt" ] && echo "overrides: $(paste -sd, "$RUN/ol-overrides.txt") (runs/$TAG/ol-overrides.txt)"
   else echo "run:     $RUN (not yet)"; fi
   local t; for t in yosys openroad magic klayout netgen; do printf '%-9s%s\n' "$t:" "$(command -v $t || echo missing)"; done
 }
