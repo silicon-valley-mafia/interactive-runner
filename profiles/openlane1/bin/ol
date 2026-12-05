@@ -37,6 +37,8 @@ final_gds() {
 }
 # last stage that changed the layout (floorplan / place / cts / route / gds), from runs/<tag>/ol-stages.txt
 last_layout_stage() { grep -xE 'floorplan|place|cts|route|gds' "$RUN/ol-stages.txt" 2>/dev/null | tail -1; }
+# stages done so far, one line (silent when there are none; `tr < missing 2>/dev/null` would print an error)
+stages_done() { cat "$RUN/ol-stages.txt" 2>/dev/null | tr '\n' ' '; }
 cfgval() { sed -n "s/^set ::env($1) \"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$RUN/config.tcl" 2>/dev/null | tail -1; }
 
 stage_tcl() {
@@ -275,14 +277,14 @@ do_restore() {
     grep -rlF "$old" "$RUN" --include='*.tcl' | xargs -r sed -i "s#$old#$DESIGN#g"
     echo "paths rewritten: $old -> $DESIGN"
   fi
-  echo "restored run $TAG (stages done: $(tr '\n' ' ' < "$RUN/ol-stages.txt" 2>/dev/null))"
+  echo "restored run $TAG (stages done: $(stages_done))"
 }
 
 do_info() {
   echo "tool:    ${IR_OL_TOOL:-?} @ ${IR_OL1_COMMIT:-?} (image $(cat /git_version 2>/dev/null || echo ?))"
   echo "PDK:     ${PDK:-?} in ${PDK_ROOT:-?}"
   echo "design:  $DESIGN"
-  if [ -d "$RUN" ]; then echo "run:     $RUN (stages done: $(tr '\n' ' ' < "$RUN/ol-stages.txt" 2>/dev/null))"
+  if [ -d "$RUN" ]; then echo "run:     $RUN (stages done: $(stages_done))"
     [ -s "$RUN/ol-overrides.txt" ] && echo "overrides: $(paste -sd, "$RUN/ol-overrides.txt") (runs/$TAG/ol-overrides.txt)"
   else echo "run:     $RUN (not yet)"; fi
   local t; for t in yosys openroad magic klayout netgen; do printf '%-9s%s\n' "$t:" "$(command -v $t || echo missing)"; done
