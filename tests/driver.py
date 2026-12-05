@@ -217,6 +217,15 @@ def picture(t):
     return (m.group(1), float(m.group(2))) if m else (None, 0.0)
 
 
+def density(t):
+    """PL_TARGET_DENSITY as saved in the run's config.tcl (the `grep` line printed by the command)."""
+    m = re.findall(r"set ::env\(PL_TARGET_DENSITY\)\s+[\"{]?([\d.]+)", t)
+    return m[-1] if m else None
+
+
+DENSITY_GREP = 'echo; grep -h "PL_TARGET_DENSITY" "$(ol run)/config.tcl" | tail -1\n'
+
+
 def run_watching(c, name, script, timeout):
     """Commit a command, note whether partial output shows up before it ends (live output), wait for it."""
     c.put({f"cmd/{name}": script}, f"cmd {name}")
@@ -253,7 +262,9 @@ def suite_openlane1(c):
     check(kind == "DEF" and pct >= 1.0 and os.path.exists(c.path("files/002-front/floorplan.png")),
           f"floorplan picture exported and not empty (DEF {pct}% drawn)")
 
-    r, t, live = run_watching(c, "003-back.sh", "ol step place cts route\n", 1200)
+    # override on the command line; config.json says 0.5, so a resume that re-reads it must not undo the override
+    r, t, live = run_watching(c, "003-back.sh", "ol step place cts route -- PL_TARGET_DENSITY=0.6\n" + DENSITY_GREP, 1200)
+    check(density(t) == "0.6", f"ol step -- K=V override applied (PL_TARGET_DENSITY {density(t)}, want 0.6)")
     m = files_json(c, "003-back", "metrics.json")
     sta = m.get("sta", {})
     check(r["exit"] == 0 and "ol: resuming run" in t and m.get("stages_done", [])[-3:] == ["place", "cts", "route"],
@@ -262,7 +273,8 @@ def suite_openlane1(c):
     check(isinstance(sta.get("setup_worst_slack_ns"), (int, float)) and isinstance(sta.get("hold_worst_slack_ns"), (int, float)),
           f"setup / hold slack reported ({sta.get('setup_worst_slack_ns')} / {sta.get('hold_worst_slack_ns')} ns)")
 
-    r, t = c.run("004-signoff.sh", "ol step signoff\n", timeout=1500)
+    r, t = c.run("004-signoff.sh", "ol step signoff\n" + DENSITY_GREP, timeout=1500)
+    check(density(t) == "0.6", f"override kept by a later step / new process (PL_TARGET_DENSITY {density(t)}, want 0.6)")
     m = files_json(c, "004-signoff", "metrics.json")
     s, kd = m.get("summary", {}), m.get("kdrc") or {}
     check(r["exit"] == 0 and s.get("status") == "flow completed", f"signoff: flow completed ({s.get('status')})")
