@@ -1,6 +1,7 @@
 # OpenLane 1 on the interactive runner (`profile: openlane1`)
 
-The **customization layer** for OpenLane 1 (the default; OpenLane 2 follows as `openlane2`). The worker stays
+The **customization layer** for OpenLane 1 — the only OpenLane flavour supported here (owner decision
+2026-12-05: no OpenLane 2 / LibreLane profile). The worker stays
 generic ([README.md](README.md)); this profile only adds the tool:
 
 | piece | file | what it does |
@@ -133,4 +134,4 @@ Self-test: job pair `openlane1` / `openlane1-client` in `.github/workflows/selft
   OpenLane 1 needs the kit in OpenLane's PDK layout (`<PDK>/libs.tech/openlane/…`). `ol kdrc` looks for the
   sky130 deck (`<PDK>/libs.tech/klayout/drc/<PDK>_mr.drc`): a private kit needs its own KLayout DRC deck there
   (or `OL_KDRC_OPTS` / a new `OL_KDRC_DECK`) before R6 means anything for it (raised by the Coach, 2026-12-05).
-- `openlane2` profile and openlane-actions calling these profiles: next.
+- openlane-actions (batch full flow) calling this profile, so the two cannot drift: next.
