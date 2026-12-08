@@ -201,6 +201,24 @@ jobs:
           bash "$IR_HOME/worker/ir.sh" private
           { echo "IR_PRIVATE_REPO=$IR_PRIVATE_REPO"; } >> "$GITHUB_ENV"
 
+      # profile browser (github-mcp TODO #161 follow-up): keep Playwright's browsers + its npm install between sessions.
+      # Key rolls weekly (ISO week) so a newer Playwright 1.x gets cached within 7 days; restore-keys reuses last week's.
+      - name: Browser cache key
+        id: brkey
+        if: inputs.profile == 'browser'
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Browser cache (Playwright + Chromium)
+        if: inputs.profile == 'browser'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/irun-browser
+          key: irun-browser-${{ runner.os }}-${{ steps.brkey.outputs.week }}
+          restore-keys: |
+            irun-browser-${{ runner.os }}-
+
       - name: Profile ${{ inputs.profile }}
         if: inputs.profile != ''
         run: bash "$IR_HOME/worker/ir.sh" profile "$IR_PROFILE"
