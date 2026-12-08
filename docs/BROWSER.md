@@ -67,6 +67,12 @@ From a `.sh` command: `br path/to/steps.json` (same runner, same output).
 
 ## Notes
 
+- **Cache:** with `profile: browser` the session caches `~/.cache/ms-playwright` + `~/irun-browser` (actions/cache,
+  key `irun-browser-<OS>-<ISO week>`, ~310 MB). Measured 2026-12-08: profile setup 29 s cold -> 5 s restore + 14 s
+  (npm + apt deps check) warm. The key rolls weekly so a newer Playwright 1.x is picked up within 7 days. Caches are
+  per repository (a caller repo using session.yml gets its own) and a cache saved on a feature branch is only seen by
+  that branch; main's cache is seen by every branch.
+
 - File names (`screenshot`, `html`, `pdf`) are plain names (`A-Z a-z 0-9 . _ -`): nothing is written outside
   `$IR_FILES`.
 - Logins: never put passwords or access codes in a step file (the session branch is readable). Test against stubs
