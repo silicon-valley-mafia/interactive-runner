@@ -27,6 +27,7 @@ Nothing here is tool-specific: tools (e.g. OpenLane) are added by **profiles / h
 | [GUI.md](GUI.md) | `gui: true`: screenshots, keys, mouse, Alt+Tab, windows — for people, LLMs and agents |
 | [CUSTOMIZE.md](CUSTOMIZE.md) | profiles, setup scripts, exec hooks, images — how to add a tool (OpenLane requirements R1–R8) |
 | [OPENLANE.md](OPENLANE.md) | `profile: openlane1` — OpenLane 1 step by step with resume, metrics, layout pictures, KLayout DRC, save / restore |
+| [BROWSER.md](BROWSER.md) | `profile: browser` — browser checks as a JSON step list (open, tap, fill, screenshot, expect), phone emulation |
 | [LIMITS.md](LIMITS.md) | runner sizes, time limits, costs, GitHub terms, security |
 | [DESIGN.md](DESIGN.md) | architecture, decisions, tests, open items |
 
