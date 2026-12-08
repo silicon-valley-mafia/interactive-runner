@@ -1,0 +1,3 @@
+#!/bin/sh
+# br <steps.json> - run a browser step list (browser profile; docs/BROWSER.md)
+exec node "$IR_PROFILE_DIR/br.mjs" "$@"
