@@ -208,7 +208,7 @@ jobs:
             echo "::error::refused: require_private is set but $GITHUB_REPOSITORY is not private (private=$vis). Start the session from a private repo (docs/PRIVACY.md)."
             exit 1
           fi
-          msg="PUBLIC repo $GITHUB_REPOSITORY: everything committed to branch $IR_BRANCH (cmd/, out/, files/) is readable by anyone, and deleted branches stay reachable by commit id. Use a private repo for private designs (docs/PRIVACY.md)."
+          msg="PUBLIC repo $GITHUB_REPOSITORY: everything committed to branch $IR_BRANCH (cmd/, out/, files/) is readable by anyone until the branch is deleted (agent, or cleanup.yml). Send private files in in/ on the session branch, never on main; delete the branch when done (docs/PRIVACY.md)."
           echo "::warning::$msg"
           echo "> **$msg**" >> "$GITHUB_STEP_SUMMARY"
 

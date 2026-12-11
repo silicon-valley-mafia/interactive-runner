@@ -102,3 +102,10 @@ Starting a session with a name whose branch already exists **resumes** it: answe
 old `STOP` and `extend` files are ignored. The new runner is a fresh machine — files from the old session's
 workdir are gone (commit what you need via `$IR_FILES`). If the old session is still alive (`state` ready/running
 and `updated` < 15 min ago) the new one refuses to start ("still served by another runner").
+
+## Input files: `in/` (since 2026-12-11)
+
+Files committed under `in/` on the session branch are copied into the work directory (sub-folders kept, overwriting)
+before **every** command; symlinks are ignored. Use it for files that must not land on `main` of a public repo
+(docs/PRIVACY.md): commit `in/...` together with the `cmd/` file that needs them. The job log shows
+`in/: N file(s) copied to the work directory`.

@@ -1,17 +1,22 @@
-# Sessions started in THIS (public) repo leave irun/<session> branches with commands, outputs and exported files.
-# This job deletes them once their last commit is older than max_age_hours (a session lasts at most 6 h), so they
-# are not left public. Deleting a branch does not erase its commits for someone who already has the commit id -
-# private designs belong in a private repo (docs/PRIVACY.md).
+# Sessions run in THIS public repo (free Actions minutes). Their branches irun/<session> (cmd/, in/, out/, files/)
+# and job logs are public only for a short time: every hour this job deletes
+#   - irun/* branches of ENDED sessions (status.json state "ended") whose last commit is >= ended_hours old,
+#   - any irun/* branch whose last commit is >= max_age_hours old (a session lasts at most 6 h),
+#   - completed "Start a session" runs (their logs) older than ended_hours, and this job's own runs older than 1 day.
+# Agents should still end with ctl/STOP and delete the branch themselves. docs/PRIVACY.md.
 name: Clean up old session branches
 
 on:
   schedule:
-    - cron: "23 */6 * * *"
+    - cron: "7 * * * *"
   workflow_dispatch:
     inputs:
+      ended_hours:
+        description: "Delete ended sessions (branch + run log) after this many hours"
+        default: "1"
       max_age_hours:
-        description: "Delete irun/* branches whose last commit is older than this many hours"
-        default: "12"
+        description: "Delete any irun/* branch whose last commit is older than this"
+        default: "7"
       dry_run:
         description: "Only list what would be deleted"
         type: boolean
@@ -19,6 +24,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: irun-cleanup
@@ -28,26 +34,38 @@ jobs:
   cleanup:
     runs-on: ubuntu-latest
     steps:
-      - name: Delete old irun/* branches
+      - name: Delete ended / old session branches and run logs
         env:
           GH_TOKEN: ${{ github.token }}
-          AGE_H: ${{ inputs.max_age_hours || '12' }}
+          ENDED_H: ${{ inputs.ended_hours || '1' }}
+          MAX_H: ${{ inputs.max_age_hours || '7' }}
           DRY: ${{ inputs.dry_run && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          case "$AGE_H" in ''|*[!0-9]*) echo "::error::max_age_hours must be a whole number"; exit 1;; esac
-          now=$(date -u +%s); del=0; kept=0
-          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/irun/" --paginate --jq '.[].ref')
-          for ref in $refs; do
+          for v in "$ENDED_H" "$MAX_H"; do case "$v" in ''|*[!0-9]*) echo "::error::hours must be whole numbers"; exit 1;; esac; done
+          R="$GITHUB_REPOSITORY"; now=$(date -u +%s); del=0; kept=0; runs=0
+          hours_since() { echo $(( (now - $(date -u -d "$1" +%s)) / 3600 )); }
+          for ref in $(gh api "repos/$R/git/matching-refs/heads/irun/" --paginate --jq '.[].ref'); do
             br=${ref#refs/heads/}
             enc=$(jq -rn --arg b "$br" '$b|@uri')
-            when=$(gh api "repos/$GITHUB_REPOSITORY/commits/$enc" --jq .commit.committer.date)
-            age=$(( (now - $(date -u -d "$when" +%s)) / 3600 ))
-            if [ "$age" -ge "$AGE_H" ]; then
-              echo "delete $br (last commit $when, $age h)"; del=$((del+1))
-              [ "$DRY" = true ] || gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$br" >/dev/null
+            age=$(hours_since "$(gh api "repos/$R/commits/$enc" --jq .commit.committer.date)")
+            state=$(gh api "repos/$R/contents/status.json?ref=$enc" --jq .content 2>/dev/null | base64 -d 2>/dev/null | jq -r '.state // "none"' 2>/dev/null || echo none)
+            if { [ "$state" = ended ] && [ "$age" -ge "$ENDED_H" ]; } || [ "$age" -ge "$MAX_H" ]; then
+              echo "delete $br (state $state, last commit $age h ago)"; del=$((del+1))
+              [ "$DRY" = true ] || gh api -X DELETE "repos/$R/git/refs/heads/$br" >/dev/null
             else
-              echo "keep $br ($age h)"; kept=$((kept+1))
+              echo "keep $br (state $state, $age h)"; kept=$((kept+1))
             fi
           done
-          echo "irun/* branches: deleted $del, kept $kept (max age $AGE_H h, dry_run $DRY)" | tee -a "$GITHUB_STEP_SUMMARY"
+          while read -r id upd wf; do
+            [ -n "${id:-}" ] || continue
+            age=$(hours_since "$upd")
+            lim=$ENDED_H; [ "$wf" = cleanup.yml ] && lim=24
+            if [ "$age" -ge "$lim" ]; then
+              echo "delete run $id ($wf, $age h)"; runs=$((runs+1))
+              [ "$DRY" = true ] || gh api -X DELETE "repos/$R/actions/runs/$id" >/dev/null || echo "::warning::could not delete run $id"
+            fi
+          done < <(for wf in start.yml cleanup.yml; do
+                     gh api "repos/$R/actions/workflows/$wf/runs?status=completed&per_page=100" --paginate \
+                       --jq ".workflow_runs[] | \"\(.id) \(.updated_at) $wf\"" || true; done)
+          echo "irun/* branches: deleted $del, kept $kept; run logs deleted $runs (ended ${ENDED_H} h, max ${MAX_H} h, dry_run $DRY)" | tee -a "$GITHUB_STEP_SUMMARY"

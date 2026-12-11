@@ -1,8 +1,7 @@
 # Start a session in THIS repo by hand (Actions tab) or by an agent (actions_run_trigger run_workflow).
 # Copy templates/interactive.yml to use the runner from another repo instead.
-# THIS REPO IS PUBLIC: commands, outputs and exported files of sessions started here are readable by anyone.
-# Use it only for public examples; private designs run from a private repo (docs/PRIVACY.md, e.g. irun-private).
-# Old irun/* branches here are deleted by cleanup.yml.
+# THIS REPO IS PUBLIC (free minutes): session branches and logs are readable by anyone until cleanup.yml deletes
+# them (1 h after the session ends). Send private files in in/ on the session branch, never on main (docs/PRIVACY.md).
 name: Start a session
 
 on:

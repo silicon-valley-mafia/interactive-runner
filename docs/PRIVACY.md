@@ -1,36 +1,36 @@
-# Privacy: public vs private sessions
+# Privacy: public, but not permanently
 
-A session's branch `irun/<session>` (your `cmd/` files, `out/` results, `files/` exports, `status.json`) is created
-in the repo that **starts** the session. So the rule is simple:
+Sessions run in this **public** repo, because Actions minutes are free in public repos (private repos spend the
+account's monthly allowance). Owner decision 2026-12-11: that is fine as long as private material is public only
+**temporarily** - session branches and logs may exist for a while and are then deleted.
 
-| started from | who can read commands / outputs / exported files | use for |
+## Rules for agents
+
+1. **Never commit private files to `main`** (or any normal branch) of a public repo. Send them on the session branch:
+   commit them under **`in/`** on `irun/<session>`, e.g. `in/alu.v`, `in/alu_tb.v` (sub-folders allowed). Before
+   every command the runner copies `in/` into the work directory, so `sim run alu.v alu_tb.v` just works.
+   Start such sessions with `workdir: .` or an empty folder, and commit `in/` files together with (or before) the
+   `cmd/` file that uses them.
+2. Read what you need (`out/`, `files/`), then commit `ctl/STOP` and **delete the branch**.
+3. Do not put secrets, tokens or licensed kits (PDK) in `in/` - those never go public, not even briefly
+   (a licensed kit uses `private_repo` and a private repo, USAGE.md section 6).
+
+## What is public, and for how long
+
+| what | visible | removed by |
 |---|---|---|
-| a **public** repo (e.g. `interactive-runner` itself, `start.yml`) | anyone, while the branch exists; a deleted branch's commits stay reachable for anyone who has the commit id | public examples, tests, textbook exercises you don't mind publishing |
-| a **private** repo (copy `templates/interactive.yml`) | only people with access to that repo | your own designs, internship / company work, anything not meant to be published |
+| session branch `irun/<session>` (`in/`, `cmd/`, `out/`, `files/`, `status.json`) | while it exists | the agent (delete branch), else `cleanup.yml`: 1 h after the session ended, at most 7 h |
+| job log of the session run | command names, exit codes, timings only - never command output | `cleanup.yml` deletes completed session runs after 1 h |
+| run summary | session name + a reminder that the repo is public | with the run |
 
-What is **not** exposed even in a public repo: the job log shows only command names, exit codes and timings (not
-command output); secrets are masked; a `private_repo` kit is refused in public repos (USAGE.md section 6).
+`cleanup.yml` runs every hour (manual run: `ended_hours`, `max_age_hours`, `dry_run`).
 
-## Private designs: start from a private repo
+Limit: GitHub keeps the commits of a deleted branch for a while, reachable only by their exact commit id (for
+someone who saw it while the branch existed). That is the "temporarily public" the owner accepted; anything that must
+never be public at all does not belong in a public session.
 
-1. Use a private repo you own (e.g. `irun-private`, or your project repo) and copy `templates/interactive.yml` to
-   `.github/workflows/interactive.yml`.
-2. Uncomment `require_private: true`. The session then **refuses to start** if the repo is not private (or its
-   visibility cannot be read) - so making the repo public later cannot silently leak new sessions.
-3. Put the design in that repo (e.g. `designs/<name>/`) and start with `workdir: designs/<name>`.
+## If something must never be public
 
-The tools (profiles, worker) are still loaded from this public repo; only your files and results stay private.
-Cost: GitHub Actions minutes in private repos count against the account's monthly allowance (public repos are free);
-sessions end on `ctl/STOP`, idle time or `session_minutes`, so stop them when done.
-
-## Public sessions: not kept
-
-- Every session started in a public repo prints a warning (job log + run summary) saying so.
-- `cleanup.yml` here runs every 6 h and deletes `irun/*` branches whose last commit is older than 12 h.
-- Agents should still end with `ctl/STOP` and delete the branch themselves (PROTOCOL.md).
-- Workflow runs (logs) are pruned by the owner's housekeeping (newest 30 kept).
-
-## Other public repos
-
-`openlane-actions`, `openlane-8bit-counter`, `openlane-alu8` are public: their runs and uploaded artifacts are public
-too. Run private designs through a private repo that calls the same flows.
+A private repo works the same way (copy `templates/interactive.yml`, uncomment `require_private: true`, which refuses
+to start if the repo is not private), but it **costs Actions minutes** - only on the owner's explicit request.
+`silicon-valley-mafia/irun-private` is set up for that and is not used by default.
