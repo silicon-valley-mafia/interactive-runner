@@ -47,7 +47,7 @@ jobs:
           grep -Eq "^sim: synth ok, top counter, cells [1-9][0-9]*$" "$RUNNER_TEMP/synth.txt" || { echo "FAIL: no cell count"; exit 1; }
           grep -q "^module counter" "$IR_FILES/counter_synth.v" || { echo "FAIL: netlist not exported"; exit 1; }
           # sim wave: PNG picture of chosen signals in a time window, exported; bad signal / window must fail
-          sim wave counter.vcd -s clk,rst,q -t 0:60ns | tee "$RUNNER_TEMP/wave.txt"
+          sim wave counter.vcd -s clk,rst,q -t 0:60ns 2>&1 | tee "$RUNNER_TEMP/wave.txt"
           python3 -c "import sys; b=open(sys.argv[1],'rb').read(); sys.exit(0 if b[:8]==b'\x89PNG\r\n\x1a\n' and len(b)>5000 else 1)" "$IR_FILES/counter_wave.png" || { echo "FAIL: no PNG exported"; exit 1; }
           grep -q "3 signals (counter_tb.clk, counter_tb.rst, counter_tb.q), window 0..60000" "$RUNNER_TEMP/wave.txt" || { echo "FAIL: wave summary"; exit 1; }
           if sim wave counter.vcd -s nosuch; then echo "FAIL: unknown signal not reported"; exit 1; fi
