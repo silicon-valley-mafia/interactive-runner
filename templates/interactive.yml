@@ -12,6 +12,12 @@ on:
       image:
         description: "Container image (empty = run on the runner)"
         default: ""
+      profile:
+        description: "Built-in profile (empty = none), e.g. sim, openlane1, browser"
+        default: ""
+      workdir:
+        description: "Working directory of commands (relative to this repo)"
+        default: "."
       session_minutes:
         default: "60"
       idle_minutes:
@@ -33,12 +39,14 @@ jobs:
     uses: silicon-valley-mafia/interactive-runner/.github/workflows/session.yml@main
     with:
       session: ${{ inputs.session }}
+      profile: ${{ inputs.profile }}
+      workdir: ${{ inputs.workdir }}
       image: ${{ inputs.image }}
+      # require_private: true    # private designs: refuse to run if this repo is (ever made) public - docs/PRIVACY.md
       session_minutes: ${{ fromJSON(inputs.session_minutes) }}
       idle_minutes: ${{ fromJSON(inputs.idle_minutes) }}
       gui: ${{ inputs.gui }}
       ssh: ${{ inputs.ssh }}
-      # profile: <name>          # built-in tool profile (interactive-runner/profiles)
       # setup: tools/setup.sh    # your own setup script in this repo
       # exec_hook: tools/exec.sh # your own command wrapper in this repo
       # private_repo: owner/kit-repo   # licensed PDK etc.: cloned read-only; only allowed if THIS repo is private
