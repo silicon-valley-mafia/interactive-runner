@@ -48,10 +48,10 @@ case "$cmd" in
     for f in "$@"; do [ -f "$f" ] || die "no such file: $f (run from the design folder)"; done
     out="${top}_synth.v"
     echo "== yosys synth -top $top"
-    yosys -q -l "${top}_yosys.log" -p "read_verilog -sv $*; synth -top $top; opt_clean; stat; write_verilog -noattr $out"; rc=$?
+    yosys -q -l "${top}_yosys.log" -p "read_verilog -sv $*; synth -top $top; opt_clean; tee -o ${top}_stat.txt stat; write_verilog -noattr $out"; rc=$?
     [ $rc -eq 0 ] || { echo "sim: SYNTH FAILED (yosys exit $rc), see ${top}_yosys.log"; tail -20 "${top}_yosys.log"; exit $rc; }
-    sed -n '/Printing statistics/,$p' "${top}_yosys.log" | grep -E 'Number of (cells|wires)|\$_' | head -40
-    cells=$(grep -E '^ +Number of cells:' "${top}_yosys.log" | tail -1 | awk '{print $NF}')
+    grep -E 'Number of (cells|wires)|\$_' "${top}_stat.txt" | head -40
+    cells=$(grep -E '^ +Number of cells:' "${top}_stat.txt" | tail -1 | awk '{print $NF}')
     echo "sim: synth ok, top $top, cells ${cells:-?}"
     export_file "$out"; export_file "${top}_yosys.log"
     exit 0 ;;
