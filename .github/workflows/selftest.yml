@@ -62,7 +62,7 @@ jobs:
           sim run dff_timing.v > "$RUNNER_TEMP/t0.txt" 2>&1; cat "$RUNNER_TEMP/t0.txt"
           sim run -G specify dff_timing.v > "$RUNNER_TEMP/t1.txt" 2>&1; cat "$RUNNER_TEMP/t1.txt"
           for t in t0 t1; do grep -q '^DONE q=' "$RUNNER_TEMP/$t.txt" || { echo "FAIL: timing probe $t did not run"; exit 1; }
-            if grep -Eiv '^(== |DONE|sim: )' "$RUNNER_TEMP/$t.txt" | grep -Eiq 'setup|violation'; then echo "TIMING $t: reported"; else echo "TIMING $t: ignored"; fi; done
+            if grep -Eiv '^(== |DONE|sim: )' "$RUNNER_TEMP/$t.txt" | grep -Eiq 'setup|violation'; then echo "FAIL: TIMING $t now reported - update docs/SIM.md 'Timing checks'"; exit 1; else echo "TIMING $t: ignored (as documented)"; fi; done
           echo "PASS sim profile"
 
   host:
