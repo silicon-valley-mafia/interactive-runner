@@ -266,6 +266,9 @@ class Worker:
                    IR_WORKDIR=self.c["workdir"], IR_SESSION=self.c["session"], IR_STATE=self.state)
         for k in self.c.get("hide_env", []):
             env.pop(k, None)
+        copied = sync_inputs(self.p("in"), self.c["workdir"])
+        if copied:
+            self.log(f"in/: {copied} file(s) copied to the work directory")
         self.running = stem
         self.write_status("running")
         os.makedirs(self.p("out"), exist_ok=True)
@@ -481,6 +484,33 @@ def denied(name, patterns):
         return False
     low = name.lower()
     return any(fnmatch.fnmatch(low, p.strip().lower()) for p in patterns.split(",") if p.strip())
+
+
+def sync_inputs(src, dst):
+    """Copy the session branch's in/ folder into the work directory before a command (docs/PRIVACY.md): agents send
+    design files there instead of committing them to the repo's main branch, so they vanish with the session branch.
+    Sub-folders are kept; existing files are overwritten; symlinks and paths leaving dst are skipped. Returns the count."""
+    if not os.path.isdir(src):
+        return 0
+    base = os.path.realpath(dst)
+    n = 0
+    for root, dirs, names in os.walk(src):
+        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(root, d))]
+        rel = os.path.relpath(root, src)
+        target = os.path.realpath(os.path.join(base, rel))
+        if target != base and not target.startswith(base + os.sep):
+            continue
+        os.makedirs(target, exist_ok=True)
+        for name in names:
+            s = os.path.join(root, name)
+            if os.path.islink(s) or not os.path.isfile(s):
+                continue
+            d = os.path.join(target, name)
+            if os.path.islink(d):
+                os.remove(d)
+            shutil.copyfile(s, d)
+            n += 1
+    return n
 
 
 def load_hashes(path):
