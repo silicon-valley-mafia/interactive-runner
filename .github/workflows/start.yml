@@ -1,5 +1,8 @@
 # Start a session in THIS repo by hand (Actions tab) or by an agent (actions_run_trigger run_workflow).
 # Copy templates/interactive.yml to use the runner from another repo instead.
+# THIS REPO IS PUBLIC: commands, outputs and exported files of sessions started here are readable by anyone.
+# Use it only for public examples; private designs run from a private repo (docs/PRIVACY.md, e.g. irun-private).
+# Old irun/* branches here are deleted by cleanup.yml.
 name: Start a session
 
 on:
@@ -28,6 +31,10 @@ on:
       ssh:
         type: boolean
         default: false
+      require_private:
+        description: "Refuse unless this repo is private (it is public, so this always refuses - a check of the guard)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -44,4 +51,5 @@ jobs:
       idle_minutes: ${{ fromJSON(inputs.idle_minutes) }}
       gui: ${{ inputs.gui }}
       ssh: ${{ inputs.ssh }}
+      require_private: ${{ inputs.require_private }}
       tools_ref: ${{ github.sha }}

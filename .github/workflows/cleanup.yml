@@ -1,0 +1,53 @@
+# Sessions started in THIS (public) repo leave irun/<session> branches with commands, outputs and exported files.
+# This job deletes them once their last commit is older than max_age_hours (a session lasts at most 6 h), so they
+# are not left public. Deleting a branch does not erase its commits for someone who already has the commit id -
+# private designs belong in a private repo (docs/PRIVACY.md).
+name: Clean up old session branches
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      max_age_hours:
+        description: "Delete irun/* branches whose last commit is older than this many hours"
+        default: "12"
+      dry_run:
+        description: "Only list what would be deleted"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: irun-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete old irun/* branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AGE_H: ${{ inputs.max_age_hours || '12' }}
+          DRY: ${{ inputs.dry_run && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          case "$AGE_H" in ''|*[!0-9]*) echo "::error::max_age_hours must be a whole number"; exit 1;; esac
+          now=$(date -u +%s); del=0; kept=0
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/irun/" --paginate --jq '.[].ref')
+          for ref in $refs; do
+            br=${ref#refs/heads/}
+            enc=$(jq -rn --arg b "$br" '$b|@uri')
+            when=$(gh api "repos/$GITHUB_REPOSITORY/commits/$enc" --jq .commit.committer.date)
+            age=$(( (now - $(date -u -d "$when" +%s)) / 3600 ))
+            if [ "$age" -ge "$AGE_H" ]; then
+              echo "delete $br (last commit $when, $age h)"; del=$((del+1))
+              [ "$DRY" = true ] || gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$br" >/dev/null
+            else
+              echo "keep $br ($age h)"; kept=$((kept+1))
+            fi
+          done
+          echo "irun/* branches: deleted $del, kept $kept (max age $AGE_H h, dry_run $DRY)" | tee -a "$GITHUB_STEP_SUMMARY"

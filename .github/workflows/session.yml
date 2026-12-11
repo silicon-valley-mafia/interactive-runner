@@ -89,6 +89,10 @@ on:
         description: "Branch or tag of private_repo (empty = default branch)"
         type: string
         default: ""
+      require_private:
+        description: "Refuse to start unless the calling repo is PRIVATE (use for private designs; docs/PRIVACY.md)"
+        type: boolean
+        default: false
       ssh:
         description: "tmate SSH for the person who started the run (needs an SSH key on their GitHub account)"
         type: boolean
@@ -189,6 +193,24 @@ jobs:
           { echo "IR_SESSION=$s"; echo "IR_BRANCH=$PREFIX$s"; echo "IR_WORKDIR=$wd"
             echo "IR_STATE=$RUNNER_TEMP/irun-state"; echo "IR_BRANCH_DIR=$RUNNER_TEMP/irun-branch"; } >> "$GITHUB_ENV"
           { echo "session=$s"; echo "branch=$PREFIX$s"; } >> "$GITHUB_OUTPUT"
+
+      # docs/PRIVACY.md: the session branch (cmd/, out/, files/) lives in the CALLING repo; in a public repo anyone can
+      # read it, and a deleted branch's commits stay reachable by id. require_private fails closed (unknown = refuse).
+      - name: Repo visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRE_PRIVATE: ${{ inputs.require_private }}
+        run: |
+          vis=$(gh api "repos/$GITHUB_REPOSITORY" --jq .private 2>/dev/null || echo unknown)
+          echo "IR_REPO_PRIVATE=$vis" >> "$GITHUB_ENV"
+          if [ "$vis" = true ]; then echo "$GITHUB_REPOSITORY is private: session branch, outputs and logs stay private"; exit 0; fi
+          if [ "$REQUIRE_PRIVATE" = true ]; then
+            echo "::error::refused: require_private is set but $GITHUB_REPOSITORY is not private (private=$vis). Start the session from a private repo (docs/PRIVACY.md)."
+            exit 1
+          fi
+          msg="PUBLIC repo $GITHUB_REPOSITORY: everything committed to branch $IR_BRANCH (cmd/, out/, files/) is readable by anyone, and deleted branches stay reachable by commit id. Use a private repo for private designs (docs/PRIVACY.md)."
+          echo "::warning::$msg"
+          echo "> **$msg**" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Private source ${{ inputs.private_repo }}
         if: inputs.private_repo != ''
