@@ -31,6 +31,10 @@ on:
       ssh:
         type: boolean
         default: false
+      require_private:
+        description: "Refuse unless this repo is private (it is public, so this always refuses - a check of the guard)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -47,4 +51,5 @@ jobs:
       idle_minutes: ${{ fromJSON(inputs.idle_minutes) }}
       gui: ${{ inputs.gui }}
       ssh: ${{ inputs.ssh }}
+      require_private: ${{ inputs.require_private }}
       tools_ref: ${{ github.sha }}
