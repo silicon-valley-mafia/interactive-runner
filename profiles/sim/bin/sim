@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# sim - Verilog simulation / synthesis helper of the interactive runner's sim profile (docs/SIM.md).
+#   sim run   [-s TOP] [-g STD] [-D NAME[=V]]... [-I DIR]... FILE.v...   compile with iverilog, run with vvp
+#   sim synth TOP FILE.v...                                             yosys generic synth, cell count, netlist
+#   sim version
+# Run from the design folder (the session's workdir). Waveforms (*.vcd / *.fst) the testbench writes and the
+# synth netlist are copied to $IR_FILES, so they appear under files/<command>/ on the session branch (5 MB max each).
+set -uo pipefail
+die() { echo "sim: $*" >&2; exit 2; }
+export_file() {  # $1 = file; copy to $IR_FILES when set, warn above the runner's 5 MB export limit
+  local f="$1" sz
+  sz=$(stat -c %s "$f" 2>/dev/null || echo 0)
+  echo "sim: output $f ($sz bytes)"
+  if [ -n "${IR_FILES:-}" ]; then
+    mkdir -p "$IR_FILES"
+    if [ "$sz" -gt 5242880 ]; then echo "sim: WARNING $f is over 5 MB and will not be exported; dump fewer signals or a shorter time"; fi
+    cp -f "$f" "$IR_FILES/" 2>/dev/null || true
+  fi
+}
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  run)
+    std="2012"; top=""; args=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -s) top="${2:?-s needs a module name}"; shift 2 ;;
+        -g) std="${2:?-g needs a standard, e.g. 2005}"; shift 2 ;;
+        -D|-I) args+=("$1${2:?$1 needs a value}"); shift 2 ;;
+        -D*|-I*) args+=("$1"); shift ;;
+        -*) die "unknown option $1" ;;
+        *) break ;;
+      esac
+    done
+    [ $# -gt 0 ] || die "usage: sim run [-s TOP] [-g STD] [-D NAME] [-I DIR] FILE.v..."
+    for f in "$@"; do [ -f "$f" ] || die "no such file: $f (run from the design folder)"; done
+    tmp=$(mktemp -d); stamp="$tmp/stamp"; touch "$stamp"; sleep 1
+    echo "== iverilog -g$std ${top:+-s $top} ${args[*]:-} $*"
+    iverilog -g"$std" -Wall ${top:+-s "$top"} "${args[@]}" -o "$tmp/sim.vvp" "$@"; rc=$?
+    [ $rc -eq 0 ] || { echo "sim: COMPILE FAILED (iverilog exit $rc)"; exit $rc; }
+    echo "== vvp"
+    vvp -n "$tmp/sim.vvp"; rc=$?
+    while IFS= read -r w; do export_file "$w"; done < <(find . -maxdepth 3 \( -name '*.vcd' -o -name '*.fst' \) -newer "$stamp" -type f | sort)
+    echo "sim: run finished, vvp exit $rc"
+    exit $rc ;;
+  synth)
+    top="${1:-}"; shift || true
+    [ -n "$top" ] && [ $# -gt 0 ] || die "usage: sim synth TOP FILE.v..."
+    for f in "$@"; do [ -f "$f" ] || die "no such file: $f (run from the design folder)"; done
+    out="${top}_synth.v"
+    echo "== yosys synth -top $top"
+    yosys -q -l "${top}_yosys.log" -p "read_verilog -sv $*; synth -top $top; opt_clean; stat; write_verilog -noattr $out"; rc=$?
+    [ $rc -eq 0 ] || { echo "sim: SYNTH FAILED (yosys exit $rc), see ${top}_yosys.log"; tail -20 "${top}_yosys.log"; exit $rc; }
+    sed -n '/Printing statistics/,$p' "${top}_yosys.log" | grep -E 'Number of (cells|wires)|\$_' | head -40
+    cells=$(grep -E '^ +Number of cells:' "${top}_yosys.log" | tail -1 | awk '{print $NF}')
+    echo "sim: synth ok, top $top, cells ${cells:-?}"
+    export_file "$out"; export_file "${top}_yosys.log"
+    exit 0 ;;
+  version) iverilog -V 2>&1 | head -1; yosys -V 2>&1 | head -1 ;;
+  *) die "usage: sim run|synth|version (docs/SIM.md)" ;;
+esac
