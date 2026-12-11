@@ -21,9 +21,9 @@ jobs:
       - name: Unit tests (worker/irun.py)
         run: python3 -W ignore -m unittest discover -s tests -v
       - name: Shell syntax
-        run: for f in worker/*.sh profiles/*/*.sh profiles/*/bin/* tests/hooks/*.sh; do bash -n "$f" && echo "ok $f"; done
+        run: for f in worker/*.sh profiles/*/*.sh profiles/*/bin/* tests/hooks/*.sh; do case "$f" in *.py) continue ;; esac; bash -n "$f" && echo "ok $f"; done
       - name: Python syntax (profiles, tests)
-        run: python3 -m py_compile profiles/*/*.py tests/*.py && echo ok
+        run: python3 -m py_compile profiles/*/*.py profiles/*/bin/*.py tests/*.py && echo ok
 
   sim:
     needs: unit
@@ -46,11 +46,23 @@ jobs:
           sim synth counter counter.v | tee "$RUNNER_TEMP/synth.txt"
           grep -Eq "^sim: synth ok, top counter, cells [1-9][0-9]*$" "$RUNNER_TEMP/synth.txt" || { echo "FAIL: no cell count"; exit 1; }
           grep -q "^module counter" "$IR_FILES/counter_synth.v" || { echo "FAIL: netlist not exported"; exit 1; }
+          # sim wave: PNG picture of chosen signals in a time window, exported; bad signal / window must fail
+          sim wave counter.vcd -s clk,rst,q -t 0:60ns 2>&1 | tee "$RUNNER_TEMP/wave.txt"
+          python3 -c "import sys; b=open(sys.argv[1],'rb').read(); sys.exit(0 if b[:8]==b'\x89PNG\r\n\x1a\n' and len(b)>5000 else 1)" "$IR_FILES/counter_wave.png" || { echo "FAIL: no PNG exported"; exit 1; }
+          grep -q "3 signals (counter_tb.clk, counter_tb.rst, counter_tb.q), window 0..60000" "$RUNNER_TEMP/wave.txt" || { echo "FAIL: wave summary"; exit 1; }
+          if sim wave counter.vcd -s nosuch; then echo "FAIL: unknown signal not reported"; exit 1; fi
+          if sim wave counter.vcd -t 50:10; then echo "FAIL: empty window not reported"; exit 1; fi
           # negative controls: a compile error, a wrong top, a missing file must all fail
           printf 'module bad; initial begin undeclared_x = 1; end endmodule\n' > "$RUNNER_TEMP/bad.v"
           if sim run "$RUNNER_TEMP/bad.v"; then echo "FAIL: compile error not reported"; exit 1; fi
           if sim synth nosuchtop counter.v; then echo "FAIL: bad top not reported"; exit 1; fi
           if sim run missing.v; then echo "FAIL: missing file not reported"; exit 1; fi
+          # timing checks: d changes 1 ns before clk, $setup asks 2 ns -> does Icarus report it (plain / -G specify)?
+          cd ../sim_timing
+          sim run dff_timing.v > "$RUNNER_TEMP/t0.txt" 2>&1; cat "$RUNNER_TEMP/t0.txt"
+          sim run -G specify dff_timing.v > "$RUNNER_TEMP/t1.txt" 2>&1; cat "$RUNNER_TEMP/t1.txt"
+          for t in t0 t1; do grep -q '^DONE q=' "$RUNNER_TEMP/$t.txt" || { echo "FAIL: timing probe $t did not run"; exit 1; }
+            if grep -Eiv '^(== |DONE|sim: )' "$RUNNER_TEMP/$t.txt" | grep -Eiq 'setup|violation'; then echo "FAIL: TIMING $t now reported - update docs/SIM.md 'Timing checks'"; exit 1; else echo "TIMING $t: ignored (as documented)"; fi; done
           echo "PASS sim profile"
 
   host:
