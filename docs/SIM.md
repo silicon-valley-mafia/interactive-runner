@@ -36,6 +36,12 @@ reports it shows up as a failing check). Treat such runs as **functional only**;
 Exit codes: compile error = iverilog's code with `sim: COMPILE FAILED`; bad arguments = 2. A testbench should
 print `PASS` / `FAIL` itself (see `examples/sim_counter/counter_tb.v`), because `vvp` exits 0 even when a check fails.
 
+## Your own (private) designs
+
+Don't commit them to `main` of this public repo: start with `workdir: .`, then commit the files under `in/` on the
+session branch together with the command (`in/alu.v`, `in/alu_tb.v`, `cmd/001-sim.sh` = `sim run alu.v alu_tb.v`).
+The runner copies `in/` into the work directory before each command; delete the branch when done. docs/PRIVACY.md.
+
 ## Example (agent, custom GitHub MCP)
 
 1. `actions_run_trigger` `start.yml` with the inputs above.
