@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # sim - Verilog simulation / synthesis helper of the interactive runner's sim profile (docs/SIM.md).
-#   sim run   [-s TOP] [-g STD] [-D NAME[=V]]... [-I DIR]... FILE.v...   compile with iverilog, run with vvp
+#   sim run   [-s TOP] [-g STD] [-G FLAG]... [-D NAME[=V]]... [-I DIR]... FILE.v...   iverilog compile + vvp run
 #   sim synth TOP FILE.v...                                             yosys generic synth, cell count, netlist
+#   sim wave  FILE.vcd [-s sig1,sig2] [-t T0:T1] [-o OUT.png]           waveform picture (PNG, EPWave-style)
 #   sim version
-# Run from the design folder (the session's workdir). Waveforms (*.vcd / *.fst) the testbench writes and the
-# synth netlist are copied to $IR_FILES, so they appear under files/<command>/ on the session branch (5 MB max each).
+# Run from the design folder (the session's workdir). Waveforms (*.vcd / *.fst) the testbench writes, the synth
+# netlist and wave pictures are copied to $IR_FILES, so they appear under files/<command>/ on the session branch.
 set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 die() { echo "sim: $*" >&2; exit 2; }
 export_file() {  # $1 = file; copy to $IR_FILES when set, warn above the runner's 5 MB export limit
   local f="$1" sz
@@ -25,13 +27,14 @@ case "$cmd" in
       case "$1" in
         -s) top="${2:?-s needs a module name}"; shift 2 ;;
         -g) std="${2:?-g needs a standard, e.g. 2005}"; shift 2 ;;
+        -G) args+=("-g${2:?-G needs an iverilog -g flag, e.g. specify}"); shift 2 ;;
         -D|-I) args+=("$1${2:?$1 needs a value}"); shift 2 ;;
         -D*|-I*) args+=("$1"); shift ;;
         -*) die "unknown option $1" ;;
         *) break ;;
       esac
     done
-    [ $# -gt 0 ] || die "usage: sim run [-s TOP] [-g STD] [-D NAME] [-I DIR] FILE.v..."
+    [ $# -gt 0 ] || die "usage: sim run [-s TOP] [-g STD] [-G FLAG] [-D NAME] [-I DIR] FILE.v..."
     for f in "$@"; do [ -f "$f" ] || die "no such file: $f (run from the design folder)"; done
     tmp=$(mktemp -d); stamp="$tmp/stamp"; touch "$stamp"; sleep 1
     echo "== iverilog -g$std ${top:+-s $top} ${args[*]:-} $*"
@@ -55,6 +58,13 @@ case "$cmd" in
     echo "sim: synth ok, top $top, cells ${cells:-?}"
     export_file "$out"; export_file "${top}_yosys.log"
     exit 0 ;;
-  version) iverilog -V 2>&1 | head -1; yosys -V 2>&1 | head -1 ;;
-  *) die "usage: sim run|synth|version (docs/SIM.md)" ;;
+  wave)
+    [ $# -gt 0 ] || die "usage: sim wave FILE.vcd [-s sig1,sig2] [-t T0:T1] [-o OUT.png]"
+    echo "== sim wave $*"
+    png=$(python3 "$HERE/vcdwave.py" "$@" 2> >(grep -v '^Fontconfig' >&2)); rc=$?
+    if [ $rc -ne 0 ] || [ ! -s "$png" ]; then echo "sim: WAVE FAILED (exit $rc)"; [ $rc -ne 0 ] || rc=1; exit $rc; fi
+    export_file "$png"
+    exit 0 ;;
+  version) iverilog -V 2>&1 | head -1; yosys -V 2>&1 | head -1; python3 -c 'import matplotlib; print("matplotlib", matplotlib.__version__)' 2>&1 | tail -1 ;;
+  *) die "usage: sim run|synth|wave|version (docs/SIM.md)" ;;
 esac
