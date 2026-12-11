@@ -25,6 +25,34 @@ jobs:
       - name: Python syntax (profiles, tests)
         run: python3 -m py_compile profiles/*/*.py tests/*.py && echo ok
 
+  sim:
+    needs: unit
+    runs-on: ubuntu-latest
+    env:
+      IR_HOME: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: sim profile - iverilog run, yosys synth, failures reported
+        run: |
+          IR_PROFILE_DIR="$IR_HOME/profiles/sim" bash profiles/sim/setup.sh
+          export PATH="$IR_HOME/profiles/sim/bin:$PATH"
+          export IR_FILES="$RUNNER_TEMP/files"
+          cd examples/sim_counter
+          sim version
+          sim run counter.v counter_tb.v | tee "$RUNNER_TEMP/run.txt"
+          grep -q "^PASS counter_tb" "$RUNNER_TEMP/run.txt" || { echo "FAIL: testbench did not pass"; exit 1; }
+          test -s "$IR_FILES/counter.vcd" || { echo "FAIL: counter.vcd not exported"; exit 1; }
+          grep -q '\$enddefinitions' "$IR_FILES/counter.vcd" || { echo "FAIL: not a VCD"; exit 1; }
+          sim synth counter counter.v | tee "$RUNNER_TEMP/synth.txt"
+          grep -Eq "^sim: synth ok, top counter, cells [1-9][0-9]*$" "$RUNNER_TEMP/synth.txt" || { echo "FAIL: no cell count"; exit 1; }
+          grep -q "^module counter" "$IR_FILES/counter_synth.v" || { echo "FAIL: netlist not exported"; exit 1; }
+          # negative controls: a compile error, a wrong top, a missing file must all fail
+          printf 'module bad; initial begin undeclared_x = 1; end endmodule\n' > "$RUNNER_TEMP/bad.v"
+          if sim run "$RUNNER_TEMP/bad.v"; then echo "FAIL: compile error not reported"; exit 1; fi
+          if sim synth nosuchtop counter.v; then echo "FAIL: bad top not reported"; exit 1; fi
+          if sim run missing.v; then echo "FAIL: missing file not reported"; exit 1; fi
+          echo "PASS sim profile"
+
   host:
     needs: unit
     if: github.event_name != 'pull_request'
@@ -151,7 +179,7 @@ jobs:
           echo "PASS private clone ($(wc -l < "$h") kit hashes)"
 
   check:
-    needs: [host, host-client, container, container-client, openlane1, openlane1-client, private-source]
+    needs: [sim, host, host-client, container, container-client, openlane1, openlane1-client, private-source]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -167,6 +195,7 @@ jobs:
           test "${{ needs.openlane1.result }}" = success
           test "${{ needs.openlane1-client.result }}" = success
           test "${{ needs.private-source.result }}" = success
+          test "${{ needs.sim.result }}" = success
           test "${{ needs.host.outputs.reason }}" = STOP
           test "${{ needs.container.outputs.reason }}" = STOP
           test "${{ needs.openlane1.outputs.reason }}" = STOP
