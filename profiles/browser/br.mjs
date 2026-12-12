@@ -7,6 +7,8 @@
 //     "timeout_ms": 15000,                 // per step (waits, clicks)
 //     "init": "window.X = 1",              // JS run in every page before its own scripts (stubs)
 //     "continue": false,                   // true = keep going after a failed step
+//     "keep": "main",                      // reuse ONE browser across commands (same page, cookies, JS state)
+//     "close": true,                       // with keep: close that kept browser after the steps (steps may be [])
 //     "steps": [ {"goto": "https://..."}, {"tap": "button.send"}, {"screenshot": "after"} ] }
 // Steps (one key each, plus optional "as": label in the report):
 //   goto URL | wait CSS-or-ms | click CSS | tap CSS | dblclick CSS | hover CSS | fill [CSS, text] | type [CSS, text]
@@ -18,6 +20,8 @@
 // Exit code: 0 all ok, 1 a step or expectation failed, 2 the file itself is invalid.
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
+import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 
 export const ACTIONS = {
@@ -43,13 +47,20 @@ function shapeOk(kind, v) {
 export function validate(doc) {
   const errs = [];
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return ["the file must be a JSON object with a steps list"];
-  if (!Array.isArray(doc.steps) || !doc.steps.length) return ["steps must be a non-empty list"];
+  if (doc.keep !== undefined && !(typeof doc.keep === "string" && NAME_RE.test(doc.keep))) return ["keep must be a plain name (A-Z a-z 0-9 . _ -)"];
+  if (doc.close !== undefined && typeof doc.close !== "boolean") return ["close must be true or false"];
+  if (doc.close && doc.keep === undefined) return ["close only works with keep (it closes a kept browser)"];
+  const closeOnly = doc.close === true && Array.isArray(doc.steps) && doc.steps.length === 0;
+  if (!Array.isArray(doc.steps) || (!doc.steps.length && !closeOnly)) return ["steps must be a non-empty list"];
   if (doc.steps.length > 500) errs.push("at most 500 steps");
   if (doc.viewport !== undefined && !(Array.isArray(doc.viewport) && doc.viewport.length === 2 && doc.viewport.every((n) => Number.isInteger(n) && n > 0 && n <= 8000)))
     errs.push("viewport must be [width, height]");
   if (doc.device !== undefined && typeof doc.device !== "string") errs.push("device must be a device name");
   if (doc.timeout_ms !== undefined && !(Number.isFinite(doc.timeout_ms) && doc.timeout_ms > 0 && doc.timeout_ms <= 600000)) errs.push("timeout_ms must be 1..600000");
   if (doc.init !== undefined && typeof doc.init !== "string") errs.push("init must be JavaScript text");
+  // A kept browser is one real window shared by later commands: per-file device emulation or init scripts would pile up.
+  if (doc.keep !== undefined && doc.device !== undefined) errs.push("device cannot be combined with keep (use viewport)");
+  if (doc.keep !== undefined && doc.init !== undefined) errs.push("init cannot be combined with keep");
   doc.steps.forEach((s, i) => {
     if (!s || typeof s !== "object" || Array.isArray(s)) { errs.push(`step ${i + 1}: must be an object`); return; }
     const keys = Object.keys(s).filter((k) => k !== "as");
@@ -70,6 +81,48 @@ export function validate(doc) {
 
 /** Same value? Numbers / strings / booleans compared loosely by JSON, so "3" from text matches 3 only when asked as text. */
 export function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+
+// ---------- kept browser (#161): one Chromium started detached, reached over CDP by every command that names it ----------
+export function keepPaths(name, base = process.env.IR_BR_KEEP || path.join(os.homedir(), "irun-browser-keep")) {
+  return { dir: path.join(base, name), state: path.join(base, `${name}.json`) };
+}
+/** Port from Chromium's <user-data-dir>/DevToolsActivePort (first line), or null. */
+export function readPort(userDir) {
+  try {
+    const n = Number(fs.readFileSync(path.join(userDir, "DevToolsActivePort"), "utf8").split("\n")[0].trim());
+    return Number.isInteger(n) && n > 0 && n < 65536 ? n : null;
+  } catch { return null; }
+}
+export function chromeArgs(userDir, viewport) {
+  const [w, h] = viewport || [1280, 800];
+  return ["--headless=new", "--no-sandbox", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
+    `--user-data-dir=${userDir}`, "--no-first-run", "--no-default-browser-check", `--window-size=${w},${h}`, "about:blank"];
+}
+function alive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } }
+async function openKept(chromium, name, viewport) {
+  const { dir, state } = keepPaths(name);
+  let st = null;
+  try { st = JSON.parse(fs.readFileSync(state, "utf8")); } catch { /* none yet */ }
+  if (st && st.port && alive(st.pid)) {
+    try { return { browser: await chromium.connectOverCDP(`http://127.0.0.1:${st.port}`, { timeout: 10000 }), reused: true, st }; }
+    catch { try { process.kill(st.pid); } catch { /* gone */ } }
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  try { fs.unlinkSync(path.join(dir, "DevToolsActivePort")); } catch { /* none */ }
+  // detached = own process group: the runner's kill of a finished / cancelled command does not reach it
+  const child = spawn(chromium.executablePath(), chromeArgs(dir, viewport), { detached: true, stdio: "ignore" });
+  child.unref();
+  let port = null;
+  for (let i = 0; i < 200 && !port; i++) { await new Promise((r) => setTimeout(r, 100)); port = readPort(dir); }
+  if (!port) { try { process.kill(child.pid); } catch { /* gone */ } throw new Error("kept browser did not start (no DevToolsActivePort after 20 s)"); }
+  st = { name, pid: child.pid, port, started: new Date().toISOString() };
+  fs.writeFileSync(state, JSON.stringify(st));
+  return { browser: await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 10000 }), reused: false, st };
+}
+function closeKept(name, st) {
+  try { process.kill(st.pid); } catch { /* gone */ }
+  try { fs.unlinkSync(keepPaths(name).state); } catch { /* gone */ }
+}
 
 async function runStep(p, s, ctx) {
   const k = Object.keys(s).find((x) => x !== "as"), v = s[k], t = ctx.timeout;
@@ -131,12 +184,22 @@ export async function run(file, { log = (o) => console.log(JSON.stringify(o)) } 
   const { chromium, devices } = require("playwright");
   const dir = process.env.IR_FILES || path.join(process.cwd(), "br-files");
   fs.mkdirSync(dir, { recursive: true });
-  const ctxOpts = doc.device ? { ...(devices[doc.device] || (() => { throw new Error(`unknown device "${doc.device}"`); })()) }
-    : { viewport: { width: (doc.viewport || [1280, 800])[0], height: (doc.viewport || [1280, 800])[1] } };
-  const browser = await chromium.launch();
-  const bctx = await browser.newContext(ctxOpts);
-  if (doc.init) await bctx.addInitScript(doc.init);
-  const page = await bctx.newPage();
+  let browser, page, kept = null;
+  if (doc.keep) {
+    const k = await openKept(chromium, doc.keep, doc.viewport);
+    browser = k.browser;
+    const bctx = browser.contexts()[0] || await browser.newContext();
+    page = bctx.pages().find((x) => !x.url().startsWith("devtools:")) || await bctx.newPage();
+    if (doc.viewport) await page.setViewportSize({ width: doc.viewport[0], height: doc.viewport[1] });
+    kept = { name: doc.keep, reused: k.reused, pid: k.st.pid, st: k.st };
+  } else {
+    const ctxOpts = doc.device ? { ...(devices[doc.device] || (() => { throw new Error(`unknown device "${doc.device}"`); })()) }
+      : { viewport: { width: (doc.viewport || [1280, 800])[0], height: (doc.viewport || [1280, 800])[1] } };
+    browser = await chromium.launch();
+    const bctx = await browser.newContext(ctxOpts);
+    if (doc.init) await bctx.addInitScript(doc.init);
+    page = await bctx.newPage();
+  }
   const pageErrors = [], consoleErrors = [];
   page.on("pageerror", (e) => pageErrors.push(String(e).slice(0, 300)));
   page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text().slice(0, 300)); });
@@ -156,8 +219,13 @@ export async function run(file, { log = (o) => console.log(JSON.stringify(o)) } 
     }
     done = i + 1;
   }
-  await browser.close();
-  log({ summary: { ok: failed === 0, steps_run: done, steps_total: doc.steps.length, failed, page_errors: pageErrors.slice(0, 5), console_errors: consoleErrors.slice(0, 5), files: fs.readdirSync(dir) } });
+  let keptInfo;
+  if (kept) {
+    keptInfo = { name: kept.name, reused: kept.reused, url: page.url(), closed: !!doc.close };
+    page.removeAllListeners("pageerror"); page.removeAllListeners("console");
+    if (doc.close) closeKept(kept.name, kept.st); // otherwise leave it running; this process just disconnects on exit
+  } else await browser.close();
+  log({ summary: { ok: failed === 0, steps_run: done, steps_total: doc.steps.length, failed, page_errors: pageErrors.slice(0, 5), console_errors: consoleErrors.slice(0, 5), files: fs.readdirSync(dir), ...(keptInfo ? { kept: keptInfo } : {}) } });
   return failed ? 1 : 0;
 }
 
