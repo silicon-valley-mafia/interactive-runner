@@ -1,0 +1,1 @@
+{"steps": [{"goto": "data:text/html,<p id=p>hi</p>"}, {"expect": {"text": ["#p", "hi"]}}]}

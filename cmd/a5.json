@@ -1,0 +1,1 @@
+{"keep": "main", "steps": [{"expect": {"eval": ["typeof window.__x", "undefined"]}, "as": "fresh after close"}, {"url": 1}]}
