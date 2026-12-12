@@ -1,0 +1,14 @@
+{
+ "name": "a8",
+ "file": "a8.json",
+ "exit": 0,
+ "seconds": 0.4,
+ "started": "2026-12-12T20:31:53Z",
+ "finished": "2026-12-12T20:31:54Z",
+ "timed_out": false,
+ "cancelled": false,
+ "output_bytes": 248,
+ "output_truncated": false,
+ "peak_rss_mb": 119.2,
+ "files": []
+}

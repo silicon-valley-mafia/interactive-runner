@@ -1,1 +1,3 @@
-[running]
+{"i":1,"step":"goto","ok":true,"value":"data:text/html,<p id=p>hi</p>","ms":11}
+{"i":2,"step":"expect","ok":true,"value":"hi","ms":26}
+{"summary":{"ok":true,"steps_run":2,"steps_total":2,"failed":0,"page_errors":[],"console_errors":[],"files":[]}}
