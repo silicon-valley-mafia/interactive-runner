@@ -1,1 +1,1 @@
-[running]
+{"summary":{"ok":true,"steps_run":0,"steps_total":0,"failed":0,"page_errors":[],"console_errors":[],"files":[],"kept":{"name":"main","reused":true,"url":"about:blank","closed":true}}}
