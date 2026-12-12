@@ -1,1 +1,4 @@
-[running]
+{"i":1,"step":"expect","ok":true,"value":"https://example.com/","ms":0}
+{"i":2,"step":"js state kept","ok":true,"value":42,"ms":4}
+{"i":3,"step":"storage kept","ok":true,"value":"v","ms":1}
+{"summary":{"ok":true,"steps_run":3,"steps_total":3,"failed":0,"page_errors":[],"console_errors":[],"files":[],"kept":{"name":"main","reused":true,"url":"https://example.com/","closed":false}}}
