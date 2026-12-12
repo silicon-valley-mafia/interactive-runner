@@ -65,7 +65,31 @@ lists every problem with its step number).
 
 From a `.sh` command: `br path/to/steps.json` (same runner, same output).
 
-## Notes
+## Keep one browser open across commands (`keep`)
+
+Add `"keep": "<name>"` to a step file and the browser stays open after the command: the next file with the same
+`keep` name continues on the **same page** (same URL, cookies, localStorage, JS state, open dialogs). Useful for a
+flow split over several commands - e.g. log in once with a `.sh` command that builds the step file from a secret,
+then send any number of check files that only `"keep": "main"`.
+
+```json
+{ "keep": "main", "steps": [ { "goto": "https://example.com/" }, { "fill": ["input", "hello"] } ] }
+```
+```json
+{ "keep": "main", "steps": [ { "expect": { "url": "example.com" } }, { "value": "input" } ] }
+```
+```json
+{ "keep": "main", "close": true, "steps": [] }
+```
+
+- The first file with a name starts a headless Chromium (detached, so finishing or cancelling the command does not
+  stop it) with its own profile folder `~/irun-browser-keep/<name>/`; later files connect to it (`IR_BR_KEEP` changes
+  the folder). If it died, the next file starts a new one (`summary.kept.reused: false`).
+- `"close": true` closes it after the steps (a close-only file may have `"steps": []`). It also ends with the session.
+- With `keep`: `viewport` resizes the shared page; `device` and `init` are refused (they would pile up on the shared
+  page - use a file without `keep` for phone emulation).
+- `summary.kept` = `{name, reused, url, closed}`. Several names = several independent browsers.
+
 
 - **Cache:** with `profile: browser` the session caches `~/.cache/ms-playwright` + `~/irun-browser` (actions/cache,
   key `irun-browser-<OS>-<ISO week>`, ~310 MB). Measured 2026-12-08: profile setup 29 s cold -> 5 s restore + 14 s
@@ -77,7 +101,8 @@ From a `.sh` command: `br path/to/steps.json` (same runner, same output).
   `$IR_FILES`.
 - Logins: never put passwords or access codes in a step file (the session branch is readable). Test against stubs
   (`init`), or have a `.sh` command build the step file at run time from a secret.
-- Each command opens a fresh browser (no state between commands). Put one flow in one file.
+- Without `keep`, each command opens a fresh browser (no state between commands). Put one flow in one file, or use
+  `keep` (below).
 
 ## Verified
 
