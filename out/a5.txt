@@ -1,1 +1,3 @@
-[running]
+{"i":1,"step":"fresh after close","ok":true,"value":"undefined","ms":14}
+{"i":2,"step":"url","ok":true,"value":"about:blank","ms":0}
+{"summary":{"ok":true,"steps_run":2,"steps_total":2,"failed":0,"page_errors":[],"console_errors":[],"files":[],"kept":{"name":"main","reused":false,"url":"about:blank","closed":false}}}
