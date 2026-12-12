@@ -111,3 +111,7 @@ then send any number of check files that only `"keep": "main"`.
   style, eval, expect, screenshot, html) 11/11 OK in 1 s; an invalid file exits 2 with "step 2: unknown action" and
   "step 3: screenshot" (`../evil` refused); a `.sh` command still runs normally with `br` on `PATH`; the live
   agent-webchat page loads in Pixel 7 emulation (build stamp read, no page errors).
+- Live 2026-12-13, session `irun/keep161-1` (branch `feat/161-keep-browser`), 8/8: `keep` starts a browser
+  (`reused:false`); the next command finds the same page, `window.__x` and localStorage (`reused:true`); `br` from a
+  `.sh` command reuses it too and `viewport` resized it (innerWidth 800); `close` ends it and the next `keep` gets a
+  fresh one (`typeof __x` = undefined, about:blank); `keep` + `device` exits 2; a file without `keep` is unchanged.
