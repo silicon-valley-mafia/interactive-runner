@@ -1,0 +1,14 @@
+{
+ "name": "a3",
+ "file": "a3.sh",
+ "exit": 0,
+ "seconds": 0.4,
+ "started": "2026-12-12T20:31:38Z",
+ "finished": "2026-12-12T20:31:38Z",
+ "timed_out": false,
+ "cancelled": false,
+ "output_bytes": 407,
+ "output_truncated": false,
+ "peak_rss_mb": 118.6,
+ "files": []
+}

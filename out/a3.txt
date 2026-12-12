@@ -1,1 +1,6 @@
-[running]
+{"i":1,"step":"expect","ok":true,"value":42,"ms":5}
+{"i":2,"step":"eval","ok":true,"value":800,"ms":2}
+{"summary":{"ok":true,"steps_run":2,"steps_total":2,"failed":0,"page_errors":[],"console_errors":[],"files":[],"kept":{"name":"main","reused":true,"url":"https://example.com/","closed":false}}}
+br exit 0
+chromium processes: 11
+{"name":"main","pid":3385,"port":46311,"started":"2026-12-12T20:31:32.438Z"}
