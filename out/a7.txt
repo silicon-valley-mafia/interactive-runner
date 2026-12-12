@@ -1,1 +1,1 @@
-[running]
+{"summary":{"ok":false,"invalid":["device cannot be combined with keep (use viewport)"]}}

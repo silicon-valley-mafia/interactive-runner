@@ -1,0 +1,14 @@
+{
+ "name": "a7",
+ "file": "a7.json",
+ "exit": 2,
+ "seconds": 0.2,
+ "started": "2026-12-12T20:31:51Z",
+ "finished": "2026-12-12T20:31:51Z",
+ "timed_out": false,
+ "cancelled": false,
+ "output_bytes": 90,
+ "output_truncated": false,
+ "peak_rss_mb": 48.1,
+ "files": []
+}
