@@ -1,1 +1,5 @@
-[running]
+{"i":1,"step":"goto","ok":true,"value":"https://example.com/","ms":118}
+{"i":2,"step":"eval","ok":true,"value":42,"ms":31}
+{"i":3,"step":"eval","ok":true,"value":1,"ms":4}
+{"i":4,"step":"url","ok":true,"value":"https://example.com/","ms":0}
+{"summary":{"ok":true,"steps_run":4,"steps_total":4,"failed":0,"page_errors":[],"console_errors":[],"files":[],"kept":{"name":"main","reused":false,"url":"https://example.com/","closed":false}}}

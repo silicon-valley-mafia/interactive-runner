@@ -1,0 +1,14 @@
+{
+ "name": "a1",
+ "file": "a1.json",
+ "exit": 0,
+ "seconds": 0.8,
+ "started": "2026-12-12T20:31:32Z",
+ "finished": "2026-12-12T20:31:32Z",
+ "timed_out": false,
+ "cancelled": false,
+ "output_bytes": 436,
+ "output_truncated": false,
+ "peak_rss_mb": 119.5,
+ "files": []
+}

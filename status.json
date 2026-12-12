@@ -2,7 +2,7 @@
  "schema": 1,
  "session": "keep161-1",
  "branch": "irun/keep161-1",
- "state": "running",
+ "state": "ready",
  "reason": null,
  "run": "https://github.com/silicon-valley-mafia/interactive-runner/actions/runs/49022569177",
  "profile": "browser",
@@ -10,14 +10,14 @@
  "workdir": "/home/runner/work/interactive-runner/interactive-runner",
  "started": "2026-12-12T20:30:17Z",
  "ends_by": "2026-12-12T20:50:17Z",
- "idle_ends_by": "2026-12-12T20:40:17Z",
+ "idle_ends_by": "2026-12-12T20:41:32Z",
  "poll_seconds": 10,
  "live_output_seconds": 60,
  "command_timeout_s": 1800,
  "commands": {
-  "done": 0,
-  "running": "a1",
-  "last": null
+  "done": 1,
+  "running": null,
+  "last": "a1"
  },
  "ssh": null,
  "runner": {
@@ -32,5 +32,5 @@
  },
  "gui": null,
  "private_source": null,
- "updated": "2026-12-12T20:31:30Z"
+ "updated": "2026-12-12T20:31:32Z"
 }
